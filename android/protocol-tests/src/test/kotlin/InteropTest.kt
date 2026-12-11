@@ -22,6 +22,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import com.deskdeck.app.model.Defaults
+import com.deskdeck.app.model.LayoutCodec
+import com.deskdeck.app.net.LayoutSync
+import com.deskdeck.app.net.Transport
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 
 class MemoryStore : PairingStore {
@@ -30,6 +37,20 @@ class MemoryStore : PairingStore {
     override fun save(pc: PairedPc) { this.pc = pc }
     override fun clear() { pc = null }
     override fun rememberWorkingHost(host: String) {}
+    override fun setBluetooth(address: String?, name: String?) { pc = pc?.copy(btAddress = address, btName = name) }
+}
+
+/** Same rules as the app's LayoutRepository.applyFromPc, without Android file storage. */
+class MemoryLayouts : LayoutSync {
+    val state = MutableStateFlow(Defaults.layout())
+    override val layouts = state.map { LayoutCodec.toJson(it) }
+    override fun applyTile(page: Int, index: Int, tile: JsonObject): String? {
+        val cur = state.value
+        if (page !in cur.pages.indices || index !in cur.pages[page].tiles.indices) return "That tile no longer exists"
+        val t = LayoutCodec.tileFromPc(tile, cur.tile(page, index).id).getOrElse { return it.message }
+        state.value = cur.replace(page, index, t).normalized()
+        return null
+    }
 }
 
 /**
@@ -50,7 +71,10 @@ class InteropTest {
         assumeTrue("set deskdeck.host.* to run (tools/run-interop-test.sh)", port != null && codeFile != null && control != null)
         val store = MemoryStore()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val cm = ConnectionManager(store, scope, "Interop phone")
+        val layouts = MemoryLayouts()
+        var usb = false
+        val cm = ConnectionManager(store, scope, "Interop phone", layoutSync = layouts, tryUsb = { usb })
+        val dataDir = File(codeFile!!.parentFile, "data")
         suspend fun waitFor(ms: Long = 15_000, p: (PcStatus) -> Boolean) = withTimeout(ms) { cm.status.first(p) }
 
         step("wrong code is refused")
@@ -67,6 +91,21 @@ class InteropTest {
         cm.setActive(true)
         val connected = waitFor { it is PcStatus.Connected } as PcStatus.Connected
         assertEquals(listOf("Notepad"), connected.apps.map { it.name })
+        assertEquals(Transport.WIFI, connected.transport)
+
+        step("phone reports its layout; the PC edits a tile and the phone validates and saves it")
+        withTimeout(10_000) { while (!File(dataDir, "layout.json").let { it.exists() && it.readText().contains("\"pages\"") }) delay(100) }
+        host("settile")
+        withTimeout(10_000) { while (layouts.state.value.tile(0, 0).label != "Set from PC") delay(100) }
+        assertEquals(PcHotkey("Ctrl+Alt+F9"), layouts.state.value.tile(0, 0).action)
+        assertEquals("t1", layouts.state.value.tile(0, 0).id) // the phone keeps its own tile id
+        withTimeout(10_000) { while (!File(dataDir, "layout.json").readText().contains("Set from PC")) delay(100) }
+        host("settilebad")
+        withTimeout(10_000) { while (File(dataDir, "edits.log").takeIf { it.exists() }?.readLines()?.size != 2) delay(100) }
+        val edits = File(dataDir, "edits.log").readLines()
+        assertEquals("ok", edits[0])
+        assertTrue(edits[1], edits[1].startsWith("error") && edits[1].contains("Win+L"))
+        assertEquals(PcMedia(MediaKey.PLAY_PAUSE), layouts.state.value.tile(0, 1).action) // unchanged
 
         step("send a custom hotkey, a media key and an app launch")
         val r1 = cm.send(PcHotkey("Ctrl+Shift+M"))
@@ -82,7 +121,9 @@ class InteropTest {
         waitFor { it !is PcStatus.Connected }
         val offline = cm.send(PcHotkey("Ctrl+Alt+K"))
         assertEquals("offline", offline.status)
-        waitFor { it is PcStatus.Connected }
+        usb = true // reconnect over the "USB cable" path (localhost, as adb reverse provides)
+        val viaUsb = waitFor { it is PcStatus.Connected } as PcStatus.Connected
+        assertEquals(Transport.USB, viaUsb.transport)
         delay(1500)
         assertEquals("no duplicate or stale actions after reconnect", 5, actions.size)
         assertEquals("sent", cm.send(PcHotkey("F13")).status)

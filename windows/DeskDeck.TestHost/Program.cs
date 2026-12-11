@@ -15,6 +15,8 @@ store.AddApp("Notepad", "/nonexistent/notepad.exe");
 var exec = new LoggingExecutor(Path.Combine(dir, "actions.log"));
 var pairing = new PairingManager();
 await using var server = new DeckServer(store, exec, pairing, l => Console.WriteLine("LOG " + l), IPAddress.Loopback, port);
+server.LayoutChanged += id => File.WriteAllText(Path.Combine(dir, "layout.json"), server.GetLayout(id)?.ToJsonString() ?? "");
+server.EditResult += (id, ok, err) => File.AppendAllText(Path.Combine(dir, "edits.log"), (ok ? "ok" : "error " + err) + "\n");
 server.Start();
 File.WriteAllText(codeFile, pairing.Start());
 Console.WriteLine($"READY {server.BoundPort}");
@@ -26,6 +28,24 @@ while ((line = Console.ReadLine()) != null)
     {
         case "pair": File.WriteAllText(codeFile, pairing.Start()); break;
         case "kick": foreach (var c in server.Connections) server.Disconnect(c.DeviceId); Console.WriteLine("KICKED"); break;
+        case "settile":
+            foreach (var c in server.Connections)
+                await server.SendTileEditAsync(c.DeviceId, 0, 0, new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"] = "from-pc", ["label"] = "Set from PC", ["icon"] = "keyboard", ["color"] = "GREEN",
+                    ["action"] = new System.Text.Json.Nodes.JsonObject { ["type"] = "pc_hotkey", ["combo"] = "Ctrl+Alt+F9" },
+                });
+            Console.WriteLine("SETTILE");
+            break;
+        case "settilebad":
+            foreach (var c in server.Connections)
+                await server.SendTileEditAsync(c.DeviceId, 0, 1, new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"] = "x", ["label"] = "Lock", ["icon"] = "lock", ["color"] = "ROSE",
+                    ["action"] = new System.Text.Json.Nodes.JsonObject { ["type"] = "pc_hotkey", ["combo"] = "Win+L" },
+                });
+            Console.WriteLine("SETTILEBAD");
+            break;
         case "revoke": foreach (var d in store.Devices) store.RemoveDevice(d.Id); Console.WriteLine("REVOKED"); break;
         case "quit": return;
     }

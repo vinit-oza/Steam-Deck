@@ -48,6 +48,7 @@ public sealed class JsonDeckStore : IDeckStore
         public int Port { get; set; } = DefaultPort;
         public List<DeviceDto> Devices { get; set; } = [];
         public List<AllowedApp> Apps { get; set; } = [];
+        public Dictionary<string, bool> Flags { get; set; } = [];
     }
 
     public const int DefaultPort = 47821;
@@ -82,6 +83,14 @@ public sealed class JsonDeckStore : IDeckStore
 
     public PairedDevice? FindDevice(string id) { lock (_lock) return _devices.FirstOrDefault(d => d.Id == id); }
     public AllowedApp? FindApp(string id) { lock (_lock) return _data.Apps.FirstOrDefault(a => a.Id == id); }
+
+    /// <summary>Simple on/off preferences (USB, Bluetooth, close-to-tray…).</summary>
+    public bool GetFlag(string name, bool fallback) { lock (_lock) return _data.Flags.TryGetValue(name, out var v) ? v : fallback; }
+
+    public void SetFlag(string name, bool value)
+    {
+        lock (_lock) { _data.Flags[name] = value; Save(); }
+    }
 
     public void AddDevice(PairedDevice d)
     {

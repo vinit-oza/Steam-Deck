@@ -58,11 +58,15 @@ internal class CardPanel : Panel
         SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
     }
 
+    protected override void OnPaint(PaintEventArgs e) { }
+
     public Color Tint { get; set; } = Theme.Accent;
 
-    protected override void OnPaint(PaintEventArgs e)
+    // Painted as the background so transparent child controls show the card, not a dark box.
+    protected override void OnPaintBackground(PaintEventArgs e)
     {
         var g = e.Graphics;
+        using (var bg = new SolidBrush(Parent?.BackColor ?? Theme.Bg)) g.FillRectangle(bg, ClientRectangle);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = Theme.Rounded(r, 16);
@@ -245,4 +249,58 @@ internal sealed class CountdownRing : Control
             if (Fraction > 0) g.DrawArc(fg, r, -90, 360 * Fraction);
         TextRenderer.DrawText(g, Label, Font, ClientRectangle, Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
+}
+
+/// <summary>A phone tile preview on the Shortcuts page. Rounded, tinted, with an icon glyph, name and where it runs.</summary>
+internal sealed class TileButton : Control
+{
+    private float _hover;
+    private bool _inside;
+    private readonly System.Windows.Forms.Timer _anim = new() { Interval = 15 };
+    private static readonly Font GlyphFont = new("Segoe MDL2 Assets", 18f);
+    private static readonly Font NameFont = Theme.Ui(10.5f, FontStyle.Bold);
+    private static readonly Font SmallFont = Theme.Ui(8.5f, FontStyle.Bold);
+
+    public TileButton()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Cursor = Cursors.Hand;
+        _anim.Tick += (_, _) =>
+        {
+            float target = _inside ? 1f : 0f;
+            _hover += (target - _hover) * 0.25f;
+            if (Math.Abs(target - _hover) < 0.01f) { _hover = target; _anim.Stop(); }
+            Invalidate();
+        };
+    }
+
+    public TileInfo? Tile { get; set; }
+
+    protected override void OnMouseEnter(EventArgs e) { _inside = true; _anim.Start(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _inside = false; _anim.Start(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Parent?.BackColor ?? Theme.Card);
+        var t = Tile;
+        var tint = t == null || t.IsEmpty ? Color.FromArgb(120, 130, 150) : t.Color;
+        float lift = 2f * _hover;
+        var r = new RectangleF(3, 3 - lift, Width - 7, Height - 7);
+        using var path = Theme.Rounded(r, 18);
+        using (var b = new LinearGradientBrush(r, Theme.Lerp(Theme.Card, tint, t == null || t.IsEmpty ? 0.12f : 0.45f + 0.1f * _hover), Theme.Lerp(Theme.Card, tint, 0.18f), 90f))
+            g.FillPath(b, path);
+        using (var rim = new Pen(Color.FromArgb((int)(70 + 120 * _hover), 255, 255, 255), 1.2f)) g.DrawPath(rim, path);
+        if (t == null) return;
+        var circle = new RectangleF(r.X + 14, r.Y + 14, 40, 40);
+        using (var cb = new SolidBrush(Color.FromArgb(t.IsEmpty ? 40 : 110, tint))) g.FillEllipse(cb, circle);
+        TextRenderer.DrawText(g, t.IsEmpty ? "\uE710" : IconGlyphs.For(t.Icon), GlyphFont, Rectangle.Round(circle), Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var nameRect = new Rectangle((int)r.X + 14, (int)r.Bottom - 56, (int)r.Width - 24, 24);
+        TextRenderer.DrawText(g, t.IsEmpty ? "Empty: click to add" : t.Label, NameFont, nameRect, t.IsEmpty ? Theme.TextDim : Theme.Text, TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, t.Summary.ToUpperInvariant(), SmallFont, new Rectangle((int)r.X + 14, (int)r.Bottom - 30, (int)r.Width - 24, 20), Theme.TextDim, TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+    }
+
+    protected override void Dispose(bool disposing) { if (disposing) _anim.Dispose(); base.Dispose(disposing); }
 }

@@ -70,6 +70,8 @@ class SharedPrefsPairingStore(context: Context, private val box: SecretBox) : Pa
             deviceId = prefs.getString("deviceId", "")!!,
             psk = psk,
             pairedAtMs = prefs.getLong("pairedAt", 0),
+            btAddress = prefs.getString("btAddress", null),
+            btName = prefs.getString("btName", null),
         )
     }
 
@@ -82,6 +84,8 @@ class SharedPrefsPairingStore(context: Context, private val box: SecretBox) : Pa
             .putString("deviceId", pc.deviceId)
             .putString("psk", Base64.encodeToString(box.seal(pc.psk), Base64.NO_WRAP))
             .putLong("pairedAt", pc.pairedAtMs)
+            .putString("btAddress", pc.btAddress)
+            .putString("btName", pc.btName)
             .commit()
     }
 
@@ -94,5 +98,9 @@ class SharedPrefsPairingStore(context: Context, private val box: SecretBox) : Pa
         val hosts = prefs.getString("hosts", "")!!.split(',').filter { it.isNotBlank() }
         if (hosts.firstOrNull() == host) return
         prefs.edit().putString("hosts", (listOf(host) + hosts.filter { it != host }).joinToString(",")).apply()
+    }
+
+    override fun setBluetooth(address: String?, name: String?) {
+        prefs.edit().putString("btAddress", address).putString("btName", name).commit()
     }
 }

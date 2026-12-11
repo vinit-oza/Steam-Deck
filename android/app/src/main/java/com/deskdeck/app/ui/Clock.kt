@@ -61,6 +61,7 @@ import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.compose.ui.platform.LocalConfiguration
 
 /** Current time, refreshed each minute and when the system time, zone or 12/24-hour setting changes. */
 @Stable
@@ -143,7 +144,7 @@ private fun RollingText(text: String, style: TextStyle, motion: Boolean) {
 
 @Composable
 private fun DigitalClock(c: ClockState, motion: Boolean, modifier: Modifier) {
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales.get(0)
     val time = timeText(c, locale)
     val ap = amPm(c, locale)
     // Tiny shift each minute so a static clock doesn't burn into older OLED screens.
@@ -167,7 +168,7 @@ private fun DigitalClock(c: ClockState, motion: Boolean, modifier: Modifier) {
 
 @Composable
 private fun StackedClock(c: ClockState, motion: Boolean, modifier: Modifier) {
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales.get(0)
     val hours = c.now.format(DateTimeFormatter.ofPattern(if (c.is24) "HH" else "hh", locale))
     val minutes = c.now.format(DateTimeFormatter.ofPattern("mm", locale))
     val ap = amPm(c, locale)
@@ -191,7 +192,7 @@ private fun StackedClock(c: ClockState, motion: Boolean, modifier: Modifier) {
 
 @Composable
 private fun AnalogClock(c: ClockState, motion: Boolean, modifier: Modifier) {
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales.get(0)
     // Read only inside the Canvas draw block, so a ticking second hand redraws without recomposing.
     val millis = remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(motion) {

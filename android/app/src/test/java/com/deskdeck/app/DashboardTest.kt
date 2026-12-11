@@ -98,8 +98,8 @@ class DashboardTest {
         app.layouts.awaitWrites()
         // A fresh repository reading the same file is what the app sees after a restart.
         val reloaded = LayoutRepository(File(app.filesDir, "layout.json")).layout.value
-        assertEquals("Teams mute", reloaded.tiles[5].label)
-        assertEquals(PcHotkey("Ctrl+Shift+M"), reloaded.tiles[5].action)
+        assertEquals("Teams mute", reloaded.tile(0, 5).label)
+        assertEquals(PcHotkey("Ctrl+Shift+M"), reloaded.tile(0, 5).action)
     }
 
     @Test fun clockStylesAndSkyCanBeChanged() {
@@ -117,9 +117,30 @@ class DashboardTest {
         compose.onNodeWithTag("tile-0").performClick()
         compose.onNodeWithText("Move later").performClick()
         compose.onNodeWithTag("editor-save").performClick()
-        assertEquals(listOf("t2", "t1"), app.layouts.layout.value.tiles.take(2).map { it.id })
+        assertEquals(listOf("t2", "t1"), app.layouts.layout.value.page(0).tiles.take(2).map { it.id })
         compose.onNodeWithTag("tile-1").performClick()
         compose.onNodeWithTag("editor-clear").performClick()
-        assertTrue(app.layouts.layout.value.tiles[1].isEmpty)
+        assertTrue(app.layouts.layout.value.tile(0, 1).isEmpty)
+    }
+
+    @Test fun gridSizeAndPagesFromEditMode() {
+        compose.onNodeWithTag("edit-toggle").performClick()
+        compose.onNodeWithTag("edit-grid").performClick()
+        compose.onNodeWithTag("grid-3x4").performClick()
+        assertEquals(com.deskdeck.app.model.GridSize(3, 4), app.layouts.layout.value.grid)
+        compose.onNodeWithTag("add-page").performClick()
+        compose.waitForIdle()
+        assertEquals(2, app.layouts.layout.value.pageCount)
+        compose.onNodeWithTag("delete-page").performClick()
+        compose.onNodeWithTag("confirm-delete-page").performClick()
+        assertEquals(1, app.layouts.layout.value.pageCount)
+        app.layouts.update { com.deskdeck.app.model.Defaults.layout() }
+    }
+
+    @Test fun tappingAnEmptyTileOpensTheEditor() {
+        app.layouts.update { it.replace(0, 2, com.deskdeck.app.model.Tile("empty")) }
+        compose.onNodeWithTag("tile-2").performClick()
+        compose.onNodeWithTag("editor-save").assertIsDisplayed()
+        app.layouts.update { com.deskdeck.app.model.Defaults.layout() }
     }
 }

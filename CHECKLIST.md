@@ -1,10 +1,10 @@
-# DeskDeck Part 1: test it yourself
+# DeskDeck 1.2: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
 
 ## A. Phone on its own (PC companion not running)
-- [ ] A1. Install `DeskDeck-part1.apk`, open DeskDeck. Big clock, date, six tiles, pill says `PC: not paired`.
+- [ ] A1. Install `DeskDeck.apk` (over the old one is fine; your tiles are moved to page 1 automatically), open DeskDeck. Big clock, date, six tiles, pill says `PC: not paired`.
 - [ ] A2. Clock format: Android Settings → System → Date & time → toggle *Use 24-hour format*. Return to DeskDeck: the clock switches (AM/PM label appears/disappears) within a minute, usually at once.
 - [ ] A3. Rotate the phone: portrait (clock above a 2×3 grid) and landscape (clock left, 3×2 grid right) both fit with nothing cut off.
 - [ ] A4. Tap **Phone settings**: Android Settings opens. Go back.
@@ -51,6 +51,34 @@ Windows version you used.
 - [ ] G4. Turn *Motion effects* off: the screen becomes still (sky stays as a picture, no wiggle) and taps still work.
 - [ ] G5. Windows companion: dark window with a left menu; the status dot breathes; the pairing page shows a countdown ring around the remaining time.
 
+## H. Windows app fixes
+- [ ] H1. Open DeskDeck on the PC at 100%, 125% and 150% display scaling (Settings → Display → Scale). Every page (Home, Shortcuts, Pair, Phones, Apps, Settings) shows its content: no blank or black areas, no text cut off or overlapping.
+- [ ] H2. Switch quickly between pages and resize/maximise the window: no flicker to blank.
+- [ ] H3. Click the window's X: it hides, a balloon says DeskDeck is still running, the phone stays green. Double-click the tray icon: it comes back.
+- [ ] H4. **Exit DeskDeck** (bottom of the left menu) quits completely; the phone goes red within ~15 s.
+- [ ] H5. Settings → *Closing the window exits DeskDeck completely* → X now quits. Set it back if you like.
+
+## I. Edit phone shortcuts from the PC
+- [ ] I1. With the phone connected, PC → **Shortcuts** shows the same tiles, names and colours as the phone (and page buttons if the phone has more than one page).
+- [ ] I2. Click a tile → *PC keyboard shortcut* → click the box → press Ctrl+Shift+S → name it → **Save to phone**. PC says *Saved on the phone*; the phone tile changes within a second; tapping it in Notepad opens Save As.
+- [ ] I3. Click an empty tile → *Open a website on the PC* → `www.youtube.com` → Save. The tile appears on the phone and works.
+- [ ] I4. Try a refused one: shortcut with *Add Windows key* + L → Save. The PC shows the refusal reason (the PC dialog itself may already block it); the phone tile is unchanged.
+- [ ] I5. *Start a PC app* → **Add app…** inside the dialog → pick notepad.exe → Save. Tapping the tile on the phone starts Notepad.
+
+## J. Grid sizes and pages (phone)
+- [ ] J1. Edit → **Grid 2 × 3** → choose **3 × 4**: twelve smaller tiles, labels still readable, the six existing shortcuts kept. Rotate: it turns sideways and still fits.
+- [ ] J2. Choose **2 × 2**: four tiles on page 1, the other shortcuts moved to page 2 (swipe left). Nothing lost.
+- [ ] J3. **+ Page**, **Rename** it (e.g. "Streaming"), add a tile there. Swipe between pages; dots and the page name follow.
+- [ ] J4. **Delete page** asks first, then removes it.
+- [ ] J5. Restart the app: grid, pages, names and tiles are all kept.
+- [ ] J6. Outside Edit mode, tap an empty tile: the editor opens.
+
+## K. More ways to connect
+- [ ] K1. USB: turn on USB debugging on the phone, install Platform-Tools on the PC, PC → Settings → tick *USB cable*, plug in, tap Allow on the phone. PC Home says *Cable ready*. Turn Wi-Fi off on the phone: the pill shows `<PC> · USB cable` and PC tiles work.
+- [ ] K2. Unplug the cable with Wi-Fi on: it reconnects over Wi-Fi (pill `· Wi-Fi`) within ~15 s; no repeated taps on the PC.
+- [ ] K3. Bluetooth: pair phone and PC in their Bluetooth settings. PC → Settings → tick *Bluetooth* (Home shows it listening). Phone → pill → *Ways to connect* → *Choose PC…* → pick the PC. Turn phone Wi-Fi off and unplug USB: the pill shows `· Bluetooth` and PC tiles work (may take a few seconds longer).
+- [ ] K4. Bluetooth *Turn off* on the phone, or untick it on the PC: the phone stops using it.
+
 ## F. Old hardware feel
 - [ ] F1. On your oldest phone, tap tiles quickly: each press reacts at once, no stutter when the message bar appears.
 - [ ] F2. Leave it on the desk for an hour on the charger: screen stays on, clock keeps the right time.
@@ -61,12 +89,16 @@ Windows version you used.
 
 | Check | Result |
 |---|---|
-| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.5 MB) | Passed |
+| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.5 MB) and Android lint has no errors | Passed |
 | Windows companion builds as a self-contained win-x64 exe | Passed (built on Linux; **not run on Windows**) |
 | 37 server tests (xUnit), including website address rules and the new action types,: pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
 | Phone connection code vs. the real Windows server code (TestHost records actions instead of pressing keys): wrong code, pair, connect, hotkey/media/launch, PC drops link, PC website, mic toggle, offline taps not sent, reconnect with no replay, pause/resume, revoke, re-pair, forget | Passed |
-| Phone model tests (shortcut grammar, link rules, QR payload, layout save format, HKDF vector) | Passed |
-| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
+| Phone model tests (shortcut grammar, link rules, QR payload, layout save format, old-layout migration, grid shrink keeps every shortcut, page add/rename/delete limits, PC tile edits checked like the phone editor, HKDF vector) | Passed |
+| Phone code vs. real Windows server code, new in 1.2: phone sends its layout, PC edits a tile and the phone saves it keeping its own id, a Win+L edit is refused with the reason, reconnect over the USB path (localhost, as adb reverse provides) | Passed |
+| Windows app new screens (Shortcuts editor dialog, Settings, Home connections card, close-to-tray) | Builds; **not run on Windows**. I couldn't reproduce the blank screen you saw, so the fixes target the likely causes (window fade, slide animation, fixed pixel positions at high display scaling, card painting); please re-check H1–H2 |
+| USB cable on real hardware (adb reverse) | **Untested** with a real phone; the phone side of it is the localhost path tested above |
+| Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
+| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |
 | On real Windows (SendInput, mic mute via Windows audio API, browser opening, DPAPI, tray, new dark UI, QR display) | **Untested** |
 | New phone visuals (clock styles, sky, animations) on a screen | **Untested**: compiled only, no emulator or screenshot tool here |

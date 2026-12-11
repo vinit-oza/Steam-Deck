@@ -44,6 +44,7 @@ public sealed class DeckServer : IAsyncDisposable
         public CancellationTokenSource Cts { get; } = cts;
         public DateTimeOffset Since { get; } = DateTimeOffset.Now;
         public SemaphoreSlim WriteLock { get; } = new(1, 1);
+        public JsonObject? Layout { get; set; }
     }
 
     private sealed class RecentIds
@@ -75,6 +76,22 @@ public sealed class DeckServer : IAsyncDisposable
 
     public event Action? ConnectionsChanged;
     public event Action<string, string>? DevicePaired;
+    /// <summary>A connected phone sent its tile layout (deviceId).</summary>
+    public event Action<string>? LayoutChanged;
+    /// <summary>Reply to an edit sent from the PC: (deviceId, ok, error).</summary>
+    public event Action<string, bool, string?>? EditResult;
+
+    /// <summary>The latest tile layout the phone reported, or null if not connected / not reported yet.</summary>
+    public JsonObject? GetLayout(string deviceId) =>
+        _conns.TryGetValue(deviceId, out var c) ? c.Layout?.DeepClone() as JsonObject : null;
+
+    /// <summary>Asks a connected phone to replace one tile. The phone validates it and answers with its new layout.</summary>
+    public async Task<bool> SendTileEditAsync(string deviceId, int page, int index, JsonObject tile)
+    {
+        if (!_conns.TryGetValue(deviceId, out var c)) return false;
+        await SendAsync(c, new JsonObject { ["t"] = "set_tile", ["page"] = page, ["index"] = index, ["tile"] = tile.DeepClone() }).ConfigureAwait(false);
+        return true;
+    }
 
     public int BoundPort => (_listener?.LocalEndpoint as IPEndPoint)?.Port ?? _port;
 
@@ -98,7 +115,13 @@ public sealed class DeckServer : IAsyncDisposable
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
             catch (SocketException) { continue; }
-            _ = Task.Run(() => HandleClientAsync(client));
+            _ = Task.Run(async () =>
+            {
+                using var c = client;
+                c.NoDelay = true;
+                var ep = c.Client.RemoteEndPoint as IPEndPoint;
+                await HandleStreamAsync(c.GetStream(), ep?.ToString() ?? "?", ep?.Address).ConfigureAwait(false);
+            });
         }
     }
 
@@ -146,14 +169,15 @@ public sealed class DeckServer : IAsyncDisposable
         lock (q) q.Enqueue(DateTimeOffset.UtcNow);
     }
 
-    private async Task HandleClientAsync(TcpClient client)
+    /// <summary>
+    /// Runs the same authenticated protocol over any byte stream, e.g. a Bluetooth RFCOMM connection.
+    /// The caller owns and disposes the stream.
+    /// </summary>
+    public Task AcceptStreamAsync(Stream stream, string remote) => HandleStreamAsync(stream, remote, null);
+
+    private async Task HandleStreamAsync(Stream stream, string remote, IPAddress? ip)
     {
-        using var _ = client;
-        client.NoDelay = true;
-        var remoteEp = client.Client.RemoteEndPoint as IPEndPoint;
-        var remote = remoteEp?.ToString() ?? "?";
-        if (remoteEp != null && IsThrottled(remoteEp.Address)) return;
-        var stream = client.GetStream();
+        if (ip != null && IsThrottled(ip)) return;
         using var hs = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         hs.CancelAfter(HandshakeTimeout);
         try
@@ -164,24 +188,24 @@ public sealed class DeckServer : IAsyncDisposable
             if (v != Msg.Version) throw new ProtocolException("version", "Protocol version mismatch. Update the app and the PC companion.");
             switch (Msg.Str(hello, "t"))
             {
-                case "pair_hello": await PairAsync(stream, first, hello, remoteEp, hs.Token).ConfigureAwait(false); break;
-                case "hello": await SessionAsync(stream, first, hello, remoteEp, remote, hs).ConfigureAwait(false); break;
+                case "pair_hello": await PairAsync(stream, first, hello, remote, hs.Token).ConfigureAwait(false); break;
+                case "hello": await SessionAsync(stream, first, hello, remote, hs).ConfigureAwait(false); break;
                 default: throw new ProtocolException("bad_msg", "Unexpected first message");
             }
         }
         catch (ProtocolException e)
         {
             _log($"Rejected {remote}: {e.Message}");
-            if (remoteEp != null) RecordFailure(remoteEp.Address);
+            if (ip != null) RecordFailure(ip);
             try { await Framing.WriteAsync(stream, Msg.Bytes(Msg.Error(e.Code, e.Message)), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException or SocketException or EndOfStreamException or TimeoutException)
+        catch (Exception e) when (e is IOException or OperationCanceledException or SocketException or EndOfStreamException or TimeoutException or ObjectDisposedException)
         {
             // client went away or timed out
         }
     }
 
-    private async Task PairAsync(Stream stream, byte[] first, JsonObject hello, IPEndPoint? remote, CancellationToken ct)
+    private async Task PairAsync(Stream stream, byte[] first, JsonObject hello, string remote, CancellationToken ct)
     {
         var code = _pairing.CurrentCode() ?? throw new ProtocolException("pairing_closed", "Pairing isn't open on this PC. Choose 'Pair a phone' in the tray app and try again.");
         var name = (Msg.OptStr(hello, "name") ?? "Phone").Trim();
@@ -221,7 +245,7 @@ public sealed class DeckServer : IAsyncDisposable
         DevicePaired?.Invoke(deviceId, name);
     }
 
-    private async Task SessionAsync(Stream stream, byte[] first, JsonObject hello, IPEndPoint? remoteEp, string remote, CancellationTokenSource hs)
+    private async Task SessionAsync(Stream stream, byte[] first, JsonObject hello, string remote, CancellationTokenSource hs)
     {
         var deviceId = Msg.Str(hello, "deviceId");
         var peerEpk = Msg.B64(hello, "epk");
@@ -295,6 +319,13 @@ public sealed class DeckServer : IAsyncDisposable
                     await SendAsync(c, new JsonObject { ["t"] = "unpaired" }).ConfigureAwait(false);
                     _store.RemoveDevice(c.DeviceId);
                     return;
+                case "layout":
+                    if (m["layout"] is JsonObject lay) { c.Layout = lay; LayoutChanged?.Invoke(c.DeviceId); }
+                    break;
+                case "set_tile_result":
+                    var ok = (m["ok"] as JsonValue)?.TryGetValue<bool>(out var b) == true && b;
+                    EditResult?.Invoke(c.DeviceId, ok, Msg.OptStr(m, "error"));
+                    break;
                 case "bye":
                     return;
                 default:

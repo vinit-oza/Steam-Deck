@@ -50,6 +50,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.deskdeck.app.net.ConnectionManager
+import com.deskdeck.app.net.Transport
+import com.deskdeck.app.data.PairedPc
+import androidx.compose.foundation.clickable
 import com.deskdeck.app.net.PairingPayload
 import com.deskdeck.app.net.PcStatus
 import kotlinx.coroutines.launch
@@ -91,11 +94,9 @@ fun PcPanel(connection: ConnectionManager, status: PcStatus, requestLocalNetwork
     val localNetworkPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val p = pendingPair
         pendingPair = null
-        if (granted && p != null) doPair(p)
-        else if (!granted) {
-            showSettingsHint = true
-            message = false to "DeskDeck needs local network access to reach your PC. Tap Open settings, then Permissions, and allow Nearby devices (local network)."
-        }
+        // Without the permission, pairing can still work over a USB cable, so try anyway.
+        if (p != null) doPair(p)
+        if (!granted) showSettingsHint = true
     }
 
     fun pair(payload: PairingPayload) {
@@ -124,7 +125,11 @@ fun PcPanel(connection: ConnectionManager, status: PcStatus, requestLocalNetwork
                         Column {
                             Text(line, color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("panel-status"))
                             val detail = when (status) {
-                                is PcStatus.Connected -> "At ${status.host}. PC tiles are available. A tap shows \"sent\" when Windows accepted it; the app on the PC decides what happens next."
+                                is PcStatus.Connected -> when (status.transport) {
+                                    Transport.WIFI -> "Over Wi-Fi at ${status.host}."
+                                    Transport.USB -> "Over the USB cable."
+                                    Transport.BLUETOOTH -> "Over Bluetooth."
+                                } + " PC tiles are available. A tap shows \"sent\" when Windows accepted it; the app on the PC decides what happens next."
                                 is PcStatus.Disconnected -> status.reason + if (status.retryAtMs != Long.MAX_VALUE) ". Retrying automatically." else ""
                                 is PcStatus.Error -> status.reason
                                 is PcStatus.Connecting -> "Trying the PC's saved address."
@@ -152,6 +157,7 @@ fun PcPanel(connection: ConnectionManager, status: PcStatus, requestLocalNetwork
                         Text("Address: ${paired.hosts.joinToString(", ")}  Port: ${paired.port}", color = Palette.textDim, fontSize = 14.sp)
                         Spacer(Modifier.height(10.dp))
                         OutlinedButton(onClick = { confirmForget = true }, modifier = Modifier.testTag("forget-pc")) { Text("Forget this PC") }
+                        ConnectionOptions(paired, connection, onMessage = { message = it })
                         Section2("Pair a different PC")
                         Text("Pairing again replaces the PC above.", color = Palette.textDim, fontSize = 14.sp)
                     } else {
@@ -212,6 +218,86 @@ fun PcPanel(connection: ConnectionManager, status: PcStatus, requestLocalNetwork
             },
             dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/**
+ * How the phone reaches the PC. It tries the USB cable first, then Wi-Fi, then Bluetooth,
+ * and uses the first that answers. All three carry the same encrypted, paired connection.
+ */
+@Composable
+private fun ConnectionOptions(paired: PairedPc, connection: ConnectionManager, onMessage: (Pair<Boolean, String>) -> Unit) {
+    val context = LocalContext.current
+    val bt = (context.applicationContext as DeskDeckApp).bluetooth
+    var picking by remember { mutableStateOf(false) }
+    var btAddress by remember { mutableStateOf(paired.btAddress) }
+    var btName by remember { mutableStateOf(paired.btName) }
+    val btPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) picking = true else onMessage(false to "Bluetooth needs the Nearby devices permission. You can allow it in Settings, Apps, DeskDeck, Permissions.")
+    }
+
+    Section2("Ways to connect")
+    Text("DeskDeck tries these in order and uses the first that works. Each one uses the same pairing and encryption.", color = Palette.textDim, fontSize = 14.sp)
+    OptionCard("1. USB cable", "Works without Wi-Fi. On the phone, turn on Developer options, then USB debugging, and plug it into the PC. On the PC, open DeskDeck Companion, Settings, and turn on USB cable (it needs Android platform-tools, adb). Then allow the prompt on the phone.")
+    OptionCard("2. Wi-Fi", "Uses ${paired.hosts.joinToString(", ").ifBlank { "the address from pairing" }} on port ${paired.port}. Both devices must be on the same network.")
+    OptionCard(
+        "3. Bluetooth",
+        when {
+            !bt.isSupported -> "This phone has no Bluetooth."
+            btAddress != null -> "Using ${btName ?: btAddress}. Turn on Bluetooth in DeskDeck Companion, Settings. Slower than Wi-Fi, but works when Wi-Fi is down."
+            else -> "First pair the PC in Android's Bluetooth settings, then turn on Bluetooth in DeskDeck Companion, Settings, and choose the PC here."
+        },
+    ) {
+        if (bt.isSupported) Row {
+            OutlinedButton(onClick = {
+                if (bt.hasPermission()) picking = true
+                else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) btPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            }, modifier = Modifier.testTag("choose-bt")) { Text(if (btAddress == null) "Choose PC…" else "Change…") }
+            if (btAddress != null) {
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { connection.setBluetooth(null, null); btAddress = null; btName = null }) { Text("Turn off") }
+            }
+        }
+    }
+
+    if (picking) {
+        val devices = remember { bt.bondedDevices() }
+        AlertDialog(
+            onDismissRequest = { picking = false },
+            title = { Text("Choose your PC") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (!bt.isOn) Text("Bluetooth is off on this phone.", color = Palette.warn, fontSize = 14.sp)
+                    if (devices.isEmpty()) Text("No paired Bluetooth devices. Pair the PC in Android's Bluetooth settings first.", fontSize = 14.sp)
+                    devices.forEach { d ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                connection.setBluetooth(d.address, d.name)
+                                btAddress = d.address; btName = d.name; picking = false
+                                onMessage(true to "Bluetooth set to ${d.name}.")
+                            }.padding(vertical = 10.dp),
+                        ) {
+                            Column {
+                                Text(d.name, fontSize = 16.sp)
+                                Text(if (d.isComputer) "Computer" else d.address, fontSize = 12.sp, color = Palette.textDim)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { picking = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
+private fun OptionCard(title: String, body: String, actions: @Composable () -> Unit = {}) {
+    Column(
+        Modifier.padding(top = 10.dp).fillMaxWidth().glass(Palette.neutral, RoundedCornerShape(14.dp), LocalGlassQuality.current, 0.35f).padding(12.dp),
+    ) {
+        Text(title, color = Palette.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(body, color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+        actions()
     }
 }
 

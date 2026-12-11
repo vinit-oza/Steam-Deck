@@ -32,7 +32,7 @@ sealed interface PcStatus {
     data object NotPaired : PcStatus
     data class Pairing(val target: String) : PcStatus
     data class Connecting(val pcName: String) : PcStatus
-    data class Connected(val pcName: String, val host: String, val apps: List<PcApp>) : PcStatus
+    data class Connected(val pcName: String, val host: String, val apps: List<PcApp>, val transport: Transport = Transport.WIFI) : PcStatus
     data class Disconnected(val pcName: String, val reason: String, val retryAtMs: Long) : PcStatus
     data class Error(val pcName: String, val reason: String, val needsPermission: Boolean = false) : PcStatus
 }
@@ -47,6 +47,12 @@ class ConnectionManager(
     private val phoneName: String,
     private val localNetworkAllowed: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Opens an RFCOMM link to a Bluetooth address, or null where Bluetooth isn't available. */
+    private val bluetooth: ((address: String) -> Link)? = null,
+    /** Lets the PC see and edit the tile layout. */
+    private val layoutSync: LayoutSync? = null,
+    /** Whether to try the USB cable (localhost) link first. */
+    private val tryUsb: () -> Boolean = { true },
 ) {
     private val _status = MutableStateFlow<PcStatus>(PcStatus.NotPaired)
     val status: StateFlow<PcStatus> = _status.asStateFlow()
@@ -91,22 +97,23 @@ class ConnectionManager(
         while (scope.isActive && active) {
             val pc = store.load()
             if (pc == null) { _status.value = PcStatus.NotPaired; return }
-            if (!localNetworkAllowed()) {
-                _status.value = PcStatus.Error(pc.pcName, "Allow local network access so DeskDeck can reach your PC.", needsPermission = true)
-                wake.receive(); continue
-            }
             _status.value = PcStatus.Connecting(pc.pcName)
             var reason: String
             try {
-                val conn = PcProtocol.open(pc.hosts, pc.port)
-                val s = try { PcProtocol.startSession(conn, pc.deviceId, pc.psk) } catch (e: Exception) { runCatching { conn.socket.close() }; throw e }
+                val conn = openAny(pc)
+                val s = try { PcProtocol.startSession(conn, pc.deviceId, pc.psk) } catch (e: Exception) { conn.close(); throw e }
                 session = s
-                store.rememberWorkingHost(s.host)
+                if (s.transport == Transport.WIFI) store.rememberWorkingHost(s.host)
                 backoff = 1_000L
-                _status.value = PcStatus.Connected(s.pcName, s.host, s.apps.value)
+                _status.value = PcStatus.Connected(s.pcName, s.host, s.apps.value, s.transport)
                 val appsWatcher = scope.launch { s.apps.collect { apps -> (_status.value as? PcStatus.Connected)?.let { _status.value = it.copy(apps = apps) } } }
+                val layoutWatcher = layoutSync?.let { sync ->
+                    s.onSetTile = { page, index, tile -> sync.applyTile(page, index, tile) }
+                    scope.launch(Dispatchers.IO) { sync.layouts.collect { s.sendLayout(it) } }
+                }
                 reason = s.run()
                 appsWatcher.cancel()
+                layoutWatcher?.cancel()
                 session = null
                 if (reason == "Unpaired") return
             } catch (e: ProtocolError) {
@@ -117,6 +124,10 @@ class ConnectionManager(
                     continue
                 }
                 reason = e.message ?: "Protocol error"
+            } catch (e: NeedsPermission) {
+                _status.value = PcStatus.Error(pc.pcName, e.message!!, needsPermission = true)
+                withTimeoutOrNull(15_000) { wake.receive() } // a USB cable or Bluetooth may appear later
+                continue
             } catch (e: IOException) {
                 session = null
                 reason = PcProtocol.friendly(e.cause ?: e)
@@ -126,6 +137,31 @@ class ConnectionManager(
             withTimeoutOrNull(backoff) { wake.receive() }
             backoff = (backoff * 2).coerceAtMost(15_000L)
         }
+    }
+
+    private class NeedsPermission(msg: String) : IOException(msg)
+
+    /**
+     * Tries the USB cable first (instant when it isn't there), then Wi-Fi, then Bluetooth.
+     * Wi-Fi needs Android's local network permission; the cable and Bluetooth don't.
+     */
+    private fun openAny(pc: PairedPc): PcProtocol.Connected {
+        val failures = mutableListOf<IOException>()
+        if (tryUsb()) try { return PcProtocol.openUsb(pc.port) } catch (e: IOException) { /* no cable link: normal */ }
+        val lanAllowed = localNetworkAllowed()
+        if (lanAllowed && pc.hosts.isNotEmpty()) try { return PcProtocol.open(pc.hosts, pc.port) } catch (e: IOException) { failures += e }
+        val bt = bluetooth
+        if (bt != null && pc.btAddress != null) try {
+            return PcProtocol.Connected(bt(pc.btAddress), "Bluetooth")
+        } catch (e: IOException) { failures += IOException("Bluetooth: " + (e.message ?: "couldn't connect"), e) }
+        if (!lanAllowed && failures.isEmpty()) throw NeedsPermission("Allow local network access so DeskDeck can reach your PC over Wi-Fi, or connect a USB cable.")
+        throw failures.firstOrNull() ?: IOException("No way to reach the PC")
+    }
+
+    /** Remembers (or clears) the PC's Bluetooth address and reconnects. */
+    fun setBluetooth(address: String?, name: String?) {
+        store.setBluetooth(address, name)
+        retryNow()
     }
 
     /** Sends one PC action. Fails immediately when offline; never queued or resent. */
@@ -141,15 +177,20 @@ class ConnectionManager(
         _status.value = PcStatus.Pairing(payload.pcName ?: payload.hosts.first())
         val result = withContext(Dispatchers.IO) {
             try {
-                if (!localNetworkAllowed()) throw ProtocolError("permission", "Local network access is off for DeskDeck. Allow it, then tap Pair again.")
-                val conn = PcProtocol.open(payload.hosts, payload.port)
+                val conn = try {
+                    if (!tryUsb()) throw IOException("USB not tried")
+                    PcProtocol.openUsb(payload.port)
+                } catch (e: IOException) {
+                    if (!localNetworkAllowed()) throw ProtocolError("permission", "Local network access is off for DeskDeck. Allow it (or connect a USB cable), then tap Pair again.")
+                    PcProtocol.open(payload.hosts, payload.port)
+                }
                 try {
                     val r = PcProtocol.pair(conn, payload.code, phoneName)
-                    val ordered = listOf(conn.host) + payload.hosts.filter { it != conn.host }
+                    val ordered = if (conn.transport == Transport.WIFI) listOf(conn.host) + payload.hosts.filter { it != conn.host } else payload.hosts
                     store.save(PairedPc(r.pcId, r.pcName, ordered, payload.port, r.deviceId, r.psk, clock()))
                     Result.success(r.pcName)
                 } finally {
-                    runCatching { conn.socket.close() }
+                    conn.close()
                 }
             } catch (e: IOException) {
                 Result.failure(IOException(PcProtocol.friendly(e.cause ?: e), e))
@@ -183,4 +224,12 @@ class ConnectionManager(
             else -> throw IllegalArgumentException("Not a PC action")
         }
     }
+}
+
+/** Connects the tile layout to the PC: the PC is sent every change and may ask to replace one tile. */
+interface LayoutSync {
+    /** The current layout as JSON, re-emitted on every change. */
+    val layouts: kotlinx.coroutines.flow.Flow<JsonObject>
+    /** Applies a tile edit from the PC. Returns null on success, or why it was refused. */
+    fun applyTile(page: Int, index: Int, tile: JsonObject): String?
 }

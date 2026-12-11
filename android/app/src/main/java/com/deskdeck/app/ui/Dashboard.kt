@@ -68,14 +68,29 @@ import androidx.compose.ui.unit.sp
 import com.deskdeck.app.actions.Outcome
 import com.deskdeck.app.actions.PhoneActions
 import com.deskdeck.app.data.LayoutRepository
+import com.deskdeck.app.model.DeckLayout
+import com.deskdeck.app.model.GridSize
 import com.deskdeck.app.model.Tile
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.key
 import com.deskdeck.app.net.ConnectionManager
 import com.deskdeck.app.net.PcStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** A short message after a tap. */
-data class Feedback(val id: Long, val outcome: Outcome, val tileIndex: Int?)
+data class Feedback(val id: Long, val outcome: Outcome, val page: Int?, val tileIndex: Int?)
 
 @Composable
 fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, display: DisplaySettingsRepository, requestLocalNetwork: () -> Unit) {
@@ -86,21 +101,25 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
     val settings by display.settings.collectAsState()
     var showClockOptions by rememberSaveable { mutableStateOf(false) }
     var editMode by rememberSaveable { mutableStateOf(false) }
-    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editingPage by rememberSaveable { mutableStateOf(-1) }
+    var editingIndex by rememberSaveable { mutableStateOf(-1) }
     var showPc by rememberSaveable { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
+    var pageDialog by remember { mutableStateOf<PageDialog?>(null) }
     var feedback by remember { mutableStateOf<Feedback?>(null) }
     val pcAvailable = status is PcStatus.Connected
+    val pager = rememberPagerState { layout.pageCount }
+    val currentPage = pager.currentPage.coerceIn(0, layout.pageCount - 1)
 
-    fun show(outcome: Outcome, tile: Int?) { feedback = Feedback(System.nanoTime(), outcome, tile) }
+    fun show(outcome: Outcome, page: Int?, tile: Int?) { feedback = Feedback(System.nanoTime(), outcome, page, tile) }
 
-    fun onTap(index: Int, tile: Tile) {
-        if (editMode) { editing = index; return }
+    fun onTap(page: Int, index: Int, tile: Tile) {
+        // Empty tiles open the editor straight away, so adding a shortcut is one tap.
+        if (editMode || tile.action == null) { editingPage = page; editingIndex = index; return }
         val action = tile.action
         when {
-            action == null -> show(Outcome.Info("Empty tile. Tap Edit to give it a shortcut."), index)
-            !action.runsOnPc -> show(PhoneActions.run(context, action), index)
-            !pcAvailable -> show(Outcome.Failed("PC not connected. Nothing was sent."), index)
+            !action.runsOnPc -> show(PhoneActions.run(context, action), page, index)
+            !pcAvailable -> show(Outcome.Failed("PC not connected. Nothing was sent."), page, index)
             else -> scope.launch {
                 val r = connection.send(action)
                 show(
@@ -109,7 +128,7 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
                         r.status == "duplicate" -> Outcome.Info(r.detail)
                         else -> Outcome.Failed(r.detail.ifBlank { "The PC couldn't run it" })
                     },
-                    index,
+                    page, index,
                 )
             }
         }
@@ -119,44 +138,90 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
         GlassBackground(LocalGlassQuality.current, settings.motion)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
             val landscape = maxWidth > maxHeight
+            val grid = layout.grid.forOrientation(landscape)
             val topBar: @Composable () -> Unit = {
-                TopBar(status, editMode, onStatus = { showPc = true }, onEdit = { editMode = !editMode }, onReset = { confirmReset = true })
+                TopBar(status, editMode, onStatus = { showPc = true }, onEdit = { editMode = !editMode })
             }
-            val grid: @Composable (Modifier) -> Unit = { m ->
-                TileGrid(layout.tiles, if (landscape) 3 else 2, pcAvailable, editMode, feedback, settings.motion, ::onTap, m)
+            val deck: @Composable (Modifier) -> Unit = { m ->
+                Column(m) {
+                    AnimatedVisibility(editMode, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
+                        EditTools(
+                            layout = layout,
+                            page = currentPage,
+                            onGrid = { pageDialog = PageDialog.Grid },
+                            onAddPage = {
+                                layouts.update { it.addPage("Page ${it.pageCount + 1}") }
+                                scope.launch { delay(80); pager.animateScrollToPage(layouts.layout.value.pageCount - 1) }
+                            },
+                            onRename = { pageDialog = PageDialog.Rename(currentPage) },
+                            onDelete = { pageDialog = PageDialog.Delete(currentPage) },
+                            onReset = { confirmReset = true },
+                        )
+                    }
+                    HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("pager"), pageSpacing = 16.dp, key = { layout.pages.getOrNull(it)?.id ?: it }) { p ->
+                        val page = layout.pages.getOrNull(p) ?: return@HorizontalPager
+                        TileGrid(p, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize())
+                    }
+                    if (layout.pageCount > 1 || editMode) {
+                        PageIndicator(layout, currentPage, onSelect = { scope.launch { pager.animateScrollToPage(it) } })
+                    }
+                }
             }
             if (landscape) {
                 Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.weight(0.46f).fillMaxHeight()) {
+                    Column(Modifier.weight(0.44f).fillMaxHeight()) {
                         topBar()
                         ClockArea(settings, { showClockOptions = true }, Modifier.weight(1f).fillMaxWidth())
                     }
                     Spacer(Modifier.width(12.dp))
-                    grid(Modifier.weight(0.54f).fillMaxHeight())
+                    deck(Modifier.weight(0.56f).fillMaxHeight())
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     topBar()
-                    ClockArea(settings, { showClockOptions = true }, Modifier.weight(0.42f).fillMaxWidth())
-                    grid(Modifier.weight(0.58f).fillMaxWidth())
+                    ClockArea(settings, { showClockOptions = true }, Modifier.weight(if (grid.rows >= 4) 0.34f else 0.42f).fillMaxWidth())
+                    deck(Modifier.weight(if (grid.rows >= 4) 0.66f else 0.58f).fillMaxWidth())
                 }
             }
         }
         FeedbackBar(feedback, onDone = { if (feedback?.id == it) feedback = null }, Modifier.align(Alignment.BottomCenter))
     }
 
-    editing?.let { index ->
+    if (editingPage in layout.pages.indices && editingIndex in layout.page(editingPage).tiles.indices) {
+        val p = editingPage
+        val i = editingIndex
         TileEditor(
-            tile = layout.tiles[index],
-            index = index,
-            tileCount = layout.tiles.size,
+            tile = layout.tile(p, i),
+            index = i,
+            tileCount = layout.page(p).tiles.size,
             status = status,
-            onDismiss = { editing = null },
+            onDismiss = { editingPage = -1; editingIndex = -1 },
             onSave = { newIndex, newTile ->
-                layouts.update { it.move(index, newIndex, newTile) }
-                editing = null
+                layouts.update { it.move(p, i, newIndex, newTile) }
+                editingPage = -1; editingIndex = -1
             },
         )
+    }
+    when (val d = pageDialog) {
+        PageDialog.Grid -> GridDialog(layout.grid, onPick = { g ->
+            var ok = true
+            layouts.update { l -> l.withGrid(g) ?: l.also { ok = false } }
+            if (!ok) show(Outcome.Failed("Too many shortcuts for that grid. Clear some tiles first."), null, null)
+            pageDialog = null
+        }, onClose = { pageDialog = null })
+        is PageDialog.Rename -> RenameDialog(layout.page(d.page).name, onSave = { n -> layouts.update { it.renamePage(d.page, n) }; pageDialog = null }, onClose = { pageDialog = null })
+        is PageDialog.Delete -> {
+            val pg = layout.page(d.page)
+            val used = pg.tiles.count { !it.isEmpty }
+            AlertDialog(
+                onDismissRequest = { pageDialog = null },
+                title = { Text("Delete \"${pg.name.ifBlank { "Page ${d.page + 1}" }}\"?") },
+                text = { Text(if (used == 0) "This page is empty." else "Its $used shortcut${if (used > 1) "s" else ""} will be removed. This can't be undone.") },
+                confirmButton = { TextButton(onClick = { layouts.update { it.deletePage(d.page) }; pageDialog = null }, modifier = Modifier.testTag("confirm-delete-page")) { Text("Delete") } },
+                dismissButton = { TextButton(onClick = { pageDialog = null }) { Text("Cancel") } },
+            )
+        }
+        null -> Unit
     }
     if (showClockOptions) ClockOptionsDialog(settings, onChange = { n -> display.update { n } }, onClose = { showClockOptions = false })
     if (showPc) PcPanel(connection, status, requestLocalNetwork, onClose = { showPc = false })
@@ -164,15 +229,86 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text("Restore starter tiles?") },
-            text = { Text("This replaces all six tiles with the starter set. Your PC pairing is kept.") },
+            text = { Text("This puts the starter shortcuts back on the first page. Other pages and your PC pairing are kept.") },
             confirmButton = { TextButton(onClick = { layouts.resetToDefaults(); confirmReset = false }) { Text("Restore") } },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
         )
     }
 }
 
+private sealed interface PageDialog {
+    data object Grid : PageDialog
+    data class Rename(val page: Int) : PageDialog
+    data class Delete(val page: Int) : PageDialog
+}
+
 @Composable
-private fun TopBar(status: PcStatus, editMode: Boolean, onStatus: () -> Unit, onEdit: () -> Unit, onReset: () -> Unit) {
+private fun EditTools(layout: DeckLayout, page: Int, onGrid: () -> Unit, onAddPage: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onReset: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PillButton(Icons.Rounded.GridView, "Grid ${layout.grid.label}", onGrid, Modifier.testTag("edit-grid"))
+        if (layout.canAddPage()) PillButton(Icons.Rounded.Add, "Page", onAddPage, Modifier.testTag("add-page"))
+        PillButton(Icons.Rounded.DriveFileRenameOutline, "Rename", onRename, Modifier.testTag("rename-page"))
+        if (layout.pageCount > 1) PillButton(Icons.Rounded.DeleteOutline, "Delete page", onDelete, Modifier.testTag("delete-page"))
+        PillButton(Icons.Rounded.RestartAlt, "Starter tiles", onReset)
+    }
+}
+
+@Composable
+private fun PageIndicator(layout: DeckLayout, current: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        val name = layout.page(current).name.ifBlank { "Page ${current + 1}" }
+        AnimatedContent(name, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "page-name") {
+            Text(it, color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(end = 10.dp).testTag("page-name"))
+        }
+        repeat(layout.pageCount) { i ->
+            val w by animateDpAsState(if (i == current) 18.dp else 7.dp, spring(dampingRatio = 0.6f), label = "dot")
+            Box(
+                Modifier.padding(horizontal = 3.dp).size(width = w, height = 7.dp).clip(RoundedCornerShape(50))
+                    .background(if (i == current) Palette.text else Palette.text.copy(alpha = 0.3f)).clickable { onSelect(i) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun GridDialog(current: GridSize, onPick: (GridSize) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Grid size") },
+        text = {
+            Column {
+                Text("Columns × rows on each page. In landscape they swap. Shortcuts that no longer fit move to the next free spot.", fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GridSize.PRESETS.forEach { g ->
+                        FilterChip(selected = g == current, onClick = { onPick(g) }, label = { Text(g.label) }, modifier = Modifier.testTag("grid-${g.columns}x${g.rows}"))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun RenameDialog(current: String, onSave: (String) -> Unit, onClose: () -> Unit) {
+    var name by remember { mutableStateOf(current) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Page name") },
+        text = {
+            OutlinedTextField(name, { name = it.take(DeckLayout.MAX_PAGE_NAME) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.testTag("page-name-field"))
+        },
+        confirmButton = { TextButton(onClick = { onSave(name) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun TopBar(status: PcStatus, editMode: Boolean, onStatus: () -> Unit, onEdit: () -> Unit) {
     val quality = LocalGlassQuality.current
     Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         val (dot, text) = statusLine(status)
@@ -187,9 +323,6 @@ private fun TopBar(status: PcStatus, editMode: Boolean, onStatus: () -> Unit, on
             }
         }
         Spacer(Modifier.weight(0.01f).width(8.dp))
-        if (editMode) {
-            PillButton(Icons.Rounded.RestartAlt, "Starter tiles", onReset, Modifier.padding(end = 8.dp))
-        }
         PillButton(if (editMode) Icons.Rounded.Check else Icons.Rounded.Edit, if (editMode) "Done" else "Edit", onEdit, Modifier.testTag("edit-toggle"))
     }
 }
@@ -209,27 +342,33 @@ fun statusLine(s: PcStatus): Pair<Color, String> = when (s) {
     PcStatus.NotPaired -> Palette.neutral to "PC: not paired"
     is PcStatus.Pairing -> Palette.warn to "Pairing with ${s.target}…"
     is PcStatus.Connecting -> Palette.warn to "Connecting to ${s.pcName}…"
-    is PcStatus.Connected -> Palette.ok to "${s.pcName} connected"
+    is PcStatus.Connected -> Palette.ok to "${s.pcName} · ${s.transport.label}"
     is PcStatus.Disconnected -> Palette.bad to "${s.pcName} disconnected"
     is PcStatus.Error -> Palette.bad to "${s.pcName}: needs attention"
 }
 
 @Composable
-private fun TileGrid(tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, motion: Boolean, onTap: (Int, Tile) -> Unit, modifier: Modifier) {
+private fun TileGrid(page: Int, tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, motion: Boolean, onTap: (Int, Int, Tile) -> Unit, modifier: Modifier) {
     val rows = tiles.chunked(columns)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val gap = if (rows.size >= 4 || columns >= 4) 8.dp else 12.dp
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         rows.forEachIndexed { r, row ->
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 row.forEachIndexed { c, tile ->
                     val index = r * columns + c
-                    val flash = if (feedback?.tileIndex == index) when (feedback.outcome) {
+                    val mine = feedback?.page == page && feedback.tileIndex == index
+                    val flash = if (mine) when (feedback!!.outcome) {
                         is Outcome.Done -> Flash.Good
                         is Outcome.Failed -> Flash.Bad
                         is Outcome.Info -> Flash.None
                     } else Flash.None
-                    TileView(tile, index, pcAvailable, editMode, flash, if (feedback?.tileIndex == index) feedback.id else 0L, motion,
-                        onClick = { onTap(index, tile) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                    key(tile.id) {
+                        TileView(tile, index, pcAvailable, editMode, flash, if (mine) feedback!!.id else 0L, motion,
+                            onClick = { onTap(page, index, tile) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                    }
                 }
+                // Keep cells the same width on a short last row.
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

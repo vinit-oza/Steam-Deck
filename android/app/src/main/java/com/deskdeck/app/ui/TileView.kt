@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -143,30 +144,33 @@ fun TileView(
                 onClick()
             }
             .semantics { contentDescription = "Tile ${index + 1}: $title${if (where.isNotEmpty()) ", runs on $where" else ""}${if (offline) ", PC offline" else ""}" }
-            .testTag("tile-$index")
-            .padding(14.dp),
+            .testTag("tile-$index"),
     ) {
-        Column(Modifier.fillMaxSize().graphicsLayer { alpha = if (offline) 0.45f else 1f }, verticalArrangement = Arrangement.SpaceBetween) {
+      // Smaller cells (3×4 grids, small phones) get a tighter layout so labels stay readable.
+      BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 118.dp || maxWidth < 110.dp
+        Column(Modifier.fillMaxSize().padding(if (compact) 10.dp else 14.dp).graphicsLayer { alpha = if (offline) 0.45f else 1f }, verticalArrangement = Arrangement.SpaceBetween) {
             Box(
-                Modifier.size(46.dp).graphicsLayer { scaleX = iconPop.value; scaleY = iconPop.value }
+                Modifier.size(if (compact) 34.dp else 46.dp).graphicsLayer { scaleX = iconPop.value; scaleY = iconPop.value }
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(tint.copy(alpha = if (action == null) 0.18f else 0.6f), tint.copy(alpha = if (action == null) 0.08f else 0.25f)))),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(if (action == null) Icons.Rounded.Add else TileIcons.get(tile.icon), contentDescription = null, tint = Palette.text, modifier = Modifier.size(26.dp))
+                Icon(if (action == null) Icons.Rounded.Add else TileIcons.get(tile.icon), contentDescription = null, tint = Palette.text, modifier = Modifier.size(if (compact) 20.dp else 26.dp))
             }
             Spacer(Modifier.weight(1f))
-            Text(title, color = if (action == null) Palette.textDim else Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = if (action == null) Palette.textDim else Palette.text, fontSize = if (compact) 14.sp else 17.sp, lineHeight = if (compact) 16.sp else 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!compact) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (where.isNotEmpty()) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(if (where == "PC") (if (pcAvailable) Palette.ok else Palette.warn) else tint))
                     Text("  $where", color = Palette.textDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 }
             }
         }
+      }
         if (offline) {
             Row(
-                Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = Palette.warn, modifier = Modifier.size(14.dp))
@@ -174,7 +178,7 @@ fun TileView(
             }
         }
         if (editMode) {
-            Icon(Icons.Rounded.Edit, contentDescription = null, tint = Palette.text, modifier = Modifier.align(Alignment.TopEnd).size(20.dp))
+            Icon(Icons.Rounded.Edit, contentDescription = null, tint = Palette.text, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(20.dp))
         }
     }
 }

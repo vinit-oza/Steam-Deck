@@ -13,6 +13,9 @@ internal sealed class TrayContext : ApplicationContext
     public JsonDeckStore Store { get; }
     public PairingManager Pairing { get; } = new();
     public DeckServer? Server { get; private set; }
+    public AdbBridge? Usb { get; private set; }
+    public BluetoothBridge? Bluetooth { get; private set; }
+    public NotifyIcon Tray => _tray;
     public string? ServerError { get; private set; }
     public ActivityLog Log { get; } = new();
     public (string name, DateTimeOffset at)? LastPaired { get; private set; }
@@ -32,9 +35,10 @@ internal sealed class TrayContext : ApplicationContext
         // Creating the first control installs the WinForms UI synchronization context on this thread.
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         menu.Items.Add("Open DeskDeck", null, (_, _) => ShowForm(0));
-        menu.Items.Add("Pair a phone…", null, (_, _) => ShowForm(1));
-        menu.Items.Add("Paired phones…", null, (_, _) => ShowForm(2));
-        menu.Items.Add("Apps the phone can launch…", null, (_, _) => ShowForm(3));
+        menu.Items.Add("Edit shortcuts…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PageShortcuts));
+        menu.Items.Add("Pair a phone…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PagePair));
+        menu.Items.Add("Paired phones…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PagePhones));
+        menu.Items.Add("Apps the phone can launch…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PageApps));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 
@@ -51,7 +55,15 @@ internal sealed class TrayContext : ApplicationContext
                 _tray.ShowBalloonTip(3000, "DeskDeck", $"Paired with {name}.", ToolTipIcon.Info);
                 _form?.RefreshAll();
             });
+            Server.LayoutChanged += _ => Post(() => _form?.RefreshShortcuts());
+            Server.EditResult += (_, ok, err) => Post(() => _form?.ShowEditResult(ok, err));
             Server.Start();
+            Usb = new AdbBridge(Store.Port);
+            Usb.Changed += () => Post(() => _form?.RefreshAll());
+            Usb.SetEnabled(Store.GetFlag("usb", false));
+            Bluetooth = new BluetoothBridge(Server, Log.Add);
+            Bluetooth.Changed += () => Post(() => _form?.RefreshAll());
+            Bluetooth.SetEnabled(Store.GetFlag("bluetooth", false));
         }
         catch (SocketException e)
         {
@@ -60,16 +72,22 @@ internal sealed class TrayContext : ApplicationContext
             Server = null;
         }
         UpdateStatus();
-        if (!startMinimized) ShowForm(Store.Devices.Count == 0 ? 1 : 0);
+        if (!startMinimized) ShowForm(Store.Devices.Count == 0 ? global::DeskDeck.Companion.MainForm.PagePair : global::DeskDeck.Companion.MainForm.PageHome);
     }
 
     public void Post(Action a) => _ui.Post(_ => a(), null);
+
+    public void Exit() => ExitThread();
+
+    /// <summary>How a phone is connected, from the remote end point text.</summary>
+    public static string TransportOf(string remote) =>
+        remote.StartsWith("Bluetooth") ? "Bluetooth" : remote.StartsWith("127.0.0.1") || remote.StartsWith("[::1]") ? "USB cable" : "Wi-Fi";
 
     public string StatusText()
     {
         if (ServerError != null) return "Error: " + ServerError;
         var conns = Server?.Connections ?? [];
-        if (conns.Count > 0) return "Connected: " + string.Join(", ", conns.Select(c => c.DeviceName));
+        if (conns.Count > 0) return "Connected: " + string.Join(", ", conns.Select(c => $"{c.DeviceName} ({TransportOf(c.Remote)})"));
         return Store.Devices.Count == 0 ? "No phone paired yet" : "Waiting for your phone";
     }
 
@@ -80,7 +98,7 @@ internal sealed class TrayContext : ApplicationContext
         _form?.RefreshAll();
     }
 
-    private void ShowForm(int tab)
+    public void ShowForm(int tab)
     {
         if (_form == null || _form.IsDisposed) _form = new MainForm(this);
         _form.SelectTab(tab);
@@ -93,6 +111,8 @@ internal sealed class TrayContext : ApplicationContext
     {
         _tray.Visible = false;
         _tray.Dispose();
+        Usb?.Dispose();
+        Bluetooth?.Dispose();
         Server?.DisposeAsync().AsTask().Wait(2000);
         base.ExitThreadCore();
     }

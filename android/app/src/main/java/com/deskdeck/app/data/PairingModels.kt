@@ -10,6 +10,9 @@ data class PairedPc(
     val deviceId: String,
     val psk: ByteArray,
     val pairedAtMs: Long,
+    /** Bluetooth address of the PC, if the user chose it as a fallback link. */
+    val btAddress: String? = null,
+    val btName: String? = null,
 )
 
 interface PairingStore {
@@ -17,5 +20,7 @@ interface PairingStore {
     fun save(pc: PairedPc)
     fun clear()
     fun rememberWorkingHost(host: String)
+    /** Sets (or clears, with null) the PC's Bluetooth address. */
+    fun setBluetooth(address: String?, name: String?)
 }
 

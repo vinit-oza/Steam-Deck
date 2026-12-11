@@ -78,24 +78,62 @@ object PcProtocol {
     const val VERSION = 1
     const val HANDSHAKE_TIMEOUT_MS = 10_000
 
-    class Connected(val socket: Socket, val host: String, val input: DataInputStream, val output: DataOutputStream)
+    /** One open byte stream to the PC (Wi-Fi, USB cable or Bluetooth) plus a label for the UI. */
+    class Connected(val link: Link, val host: String) {
+        val transport get() = link.transport
+        val input = DataInputStream(BufferedInputStream(link.input))
+        val output = DataOutputStream(BufferedOutputStream(link.output))
+        fun close() = runCatching { link.close() }
+    }
 
     /** Tries each address the PC advertised, in order. */
     fun open(hosts: List<String>, port: Int, connectTimeoutMs: Int = 4000): Connected {
         var last: IOException = IOException("No PC address")
         for (h in hosts) {
-            val s = Socket()
             try {
-                s.tcpNoDelay = true
-                s.connect(InetSocketAddress(h, port), connectTimeoutMs)
-                s.soTimeout = HANDSHAKE_TIMEOUT_MS
-                return Connected(s, h, DataInputStream(BufferedInputStream(s.getInputStream())), DataOutputStream(BufferedOutputStream(s.getOutputStream())))
+                return openTcp(h, port, connectTimeoutMs, Transport.WIFI)
             } catch (e: IOException) {
-                runCatching { s.close() }
                 last = e
             }
         }
         throw IOException(friendly(last), last)
+    }
+
+    /** The USB cable link: the PC runs "adb reverse", so the PC appears on the phone's own localhost. */
+    fun openUsb(port: Int, connectTimeoutMs: Int = 1500): Connected = openTcp(USB_HOST, port, connectTimeoutMs, Transport.USB)
+
+    const val USB_HOST = "127.0.0.1"
+
+    private fun openTcp(host: String, port: Int, connectTimeoutMs: Int, transport: Transport): Connected {
+        val s = Socket()
+        try {
+            s.tcpNoDelay = true
+            s.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            s.soTimeout = HANDSHAKE_TIMEOUT_MS
+            return Connected(SocketLink(s, transport), host)
+        } catch (e: IOException) {
+            runCatching { s.close() }
+            throw e
+        }
+    }
+
+    /**
+     * Runs [block] (a handshake) but closes the link if it takes longer than [ms].
+     * Bluetooth streams can't time out a read on their own.
+     */
+    fun <T> withWatchdog(c: Connected, ms: Long = HANDSHAKE_TIMEOUT_MS.toLong(), block: () -> T): T {
+        if (c.link.supportsReadTimeout) return block()
+        val fired = java.util.concurrent.atomic.AtomicBoolean(false)
+        val timer = java.util.Timer("deskdeck-watchdog", true)
+        timer.schedule(object : java.util.TimerTask() { override fun run() { fired.set(true); c.close() } }, ms)
+        try {
+            return block()
+        } catch (e: IOException) {
+            if (!fired.get()) throw e
+            throw SocketTimeoutException("The PC didn't answer over ${c.transport.label}.").apply { initCause(e) }
+        } finally {
+            timer.cancel()
+        }
     }
 
     fun friendly(e: Throwable): String = when (e) {
@@ -106,7 +144,9 @@ object PcProtocol {
         else -> e.message ?: "Connection failed"
     }
 
-    fun pair(c: Connected, code: String, phoneName: String): PairResult {
+    fun pair(c: Connected, code: String, phoneName: String): PairResult = withWatchdog(c) { pairInner(c, code, phoneName) }
+
+    private fun pairInner(c: Connected, code: String, phoneName: String): PairResult {
         val eph = DdCrypto.newEphemeral()
         val hello = Wire.bytes(buildJsonObject {
             put("t", "pair_hello"); put("v", VERSION); put("name", phoneName.take(60))
@@ -125,7 +165,10 @@ object PcProtocol {
         return PairResult(Wire.req(reply, "pcId"), Wire.str(reply, "pcName") ?: "PC", Wire.req(ok, "deviceId"), psk)
     }
 
-    fun startSession(c: Connected, deviceId: String, psk: ByteArray, pingIntervalMs: Long = 5_000, idleTimeoutMs: Long = 15_000): PcSession {
+    fun startSession(c: Connected, deviceId: String, psk: ByteArray, pingIntervalMs: Long = 5_000, idleTimeoutMs: Long = 15_000): PcSession =
+        withWatchdog(c) { startInner(c, deviceId, psk, pingIntervalMs, idleTimeoutMs) }
+
+    private fun startInner(c: Connected, deviceId: String, psk: ByteArray, pingIntervalMs: Long, idleTimeoutMs: Long): PcSession {
         val eph = DdCrypto.newEphemeral()
         val hello = Wire.bytes(buildJsonObject {
             put("t", "hello"); put("v", VERSION); put("deviceId", deviceId)
@@ -148,7 +191,7 @@ object PcProtocol {
             Wire.expect(Wire.parse(firstBytes), "ready") // an unencrypted error such as auth_failed
         }
         Wire.expect(ready, "ready")
-        c.socket.soTimeout = idleTimeoutMs.toInt()
+        c.link.setReadTimeout(idleTimeoutMs.toInt())
         return PcSession(c, chan, Wire.str(ready, "pcName") ?: "PC", Wire.apps(ready), pingIntervalMs, idleTimeoutMs)
     }
 }
@@ -162,6 +205,11 @@ class PcSession internal constructor(
     private val idleTimeoutMs: Long,
 ) {
     val host get() = c.host
+    val transport get() = c.transport
+
+    /** Called (on a background thread) when the PC asks to change a tile. Returns null if applied, else the reason it was refused. */
+    @Volatile var onSetTile: ((page: Int, index: Int, tile: JsonObject) -> String?)? = null
+    private val sendLock = Any()
     private val _apps = MutableStateFlow(initialApps)
     val apps: StateFlow<List<PcApp>> = _apps
     private val pending = ConcurrentHashMap<String, CompletableDeferred<CommandResult>>()
@@ -195,6 +243,7 @@ class PcSession internal constructor(
                         pending.remove(id)?.complete(CommandResult(Wire.str(m, "status") ?: "failed", Wire.str(m, "detail") ?: ""))
                     }
                     "apps" -> _apps.value = Wire.apps(m)
+                    "set_tile" -> handleSetTile(m)
                     "unpaired" -> { unpairAck.complete(Unit); return "Unpaired" }
                     else -> Unit // pong and future message types
                 }
@@ -206,7 +255,29 @@ class PcSession internal constructor(
         }
     }
 
-    private fun send(m: JsonObject) = Frames.write(c.output, chan.seal(Wire.bytes(m)))
+    // Sealing and writing must happen together so records reach the PC in counter order.
+    private fun send(m: JsonObject) = synchronized(sendLock) { Frames.write(c.output, chan.seal(Wire.bytes(m))) }
+
+    private fun handleSetTile(m: JsonObject) {
+        val page = Wire.str(m, "page")?.toIntOrNull()
+        val index = Wire.str(m, "index")?.toIntOrNull()
+        val tile = m["tile"] as? JsonObject
+        val handler = onSetTile
+        val error = when {
+            page == null || index == null || tile == null -> "The PC sent an incomplete tile"
+            handler == null -> "This phone isn't ready to change tiles"
+            else -> runCatching { handler(page, index, tile) }.getOrElse { it.message ?: "Couldn't save the tile" }
+        }
+        send(buildJsonObject {
+            put("t", "set_tile_result"); put("ok", error == null)
+            if (error != null) put("error", error)
+        })
+    }
+
+    /** Tells the PC the current layout so it can show and edit the phone's tiles. */
+    fun sendLayout(layout: JsonObject): Boolean = try {
+        send(buildJsonObject { put("t", "layout"); put("layout", layout) }); true
+    } catch (e: IOException) { false }
 
     /** Sends one tap. Each call has a fresh id and is never retried automatically. */
     suspend fun command(action: JsonObject, timeoutMs: Long = 5_000): CommandResult {
@@ -234,8 +305,28 @@ class PcSession internal constructor(
     fun close(reason: String, sayBye: Boolean = false) {
         if (closedReason == null) closedReason = reason
         if (sayBye) runCatching { send(buildJsonObject { put("t", "bye") }) }
-        runCatching { c.socket.close() }
+        c.close()
         val lost = CommandResult("lost", "The connection dropped before the PC replied. The tap was not resent.")
         pending.keys.toList().forEach { pending.remove(it)?.complete(lost) }
     }
+}
+
+enum class Transport(val label: String) { WIFI("Wi-Fi"), USB("USB cable"), BLUETOOTH("Bluetooth") }
+
+/** A byte stream to the PC. Android-specific links (Bluetooth) implement this outside the net package. */
+interface Link : java.io.Closeable {
+    val input: java.io.InputStream
+    val output: java.io.OutputStream
+    val transport: Transport
+    /** False when reads can't time out (Bluetooth); handshakes then use a watchdog instead. */
+    val supportsReadTimeout: Boolean
+    fun setReadTimeout(ms: Int)
+}
+
+class SocketLink(private val socket: Socket, override val transport: Transport) : Link {
+    override val input: java.io.InputStream = socket.getInputStream()
+    override val output: java.io.OutputStream = socket.getOutputStream()
+    override val supportsReadTimeout get() = true
+    override fun setReadTimeout(ms: Int) { socket.soTimeout = ms }
+    override fun close() = socket.close()
 }

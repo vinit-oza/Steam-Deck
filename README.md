@@ -1,10 +1,12 @@
-# DeskDeck (Part 1)
+# DeskDeck (version 1.2: Part 1 + Part 2 step 1)
 
-Turns an old Android phone into a desk clock with six programmable shortcut tiles. Tiles can run
+Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
+page, up to 8 swipeable pages). Tiles can run
 on the phone (open an app or link) or on your Windows PC (your own key combination, an app you
 allowed, or a media key). The PC side is a small tray app, **DeskDeck Companion**.
 
-No account, no cloud. The phone talks to the PC only over your local Wi-Fi, after pairing.
+No account, no cloud. The phone talks to the PC only after pairing, over your local Wi-Fi, a USB
+cable, or Bluetooth. All three carry the same encrypted, authenticated connection.
 
 ```
 android/   Kotlin + Jetpack Compose app (Android 8.0 – 17, API 26 – 37)
@@ -21,7 +23,7 @@ windows/   C# / .NET 10
 ## Install the test builds
 
 ### Phone
-1. Copy `DeskDeck-part1.apk` to the phone (USB, cloud drive, or `adb install DeskDeck-part1.apk`).
+1. Copy `DeskDeck.apk` to the phone (USB, cloud drive, or `adb install -r DeskDeck.apk`).
 2. Open it and allow "Install unknown apps" for the app you opened it with when Android asks.
 3. Open **DeskDeck**. It works as a clock and runs phone tiles straight away, without a PC.
 
@@ -34,8 +36,10 @@ uninstall this copy first, because Android refuses an update signed with a diffe
    SmartScreen may say "Windows protected your PC": choose *More info → Run anyway*.
 3. When Windows Firewall asks, allow it on **Private networks** only. (If you missed the prompt:
    Windows Security → Firewall → Allow an app → DeskDeckCompanion → Private.)
-4. The window opens on **Pair a phone**. Closing the window keeps it running in the tray
-   (notification area). Tick *Start when I sign in* on the Status tab if you want.
+4. The window opens on **Pair a phone** the first time, later on **Home**. By default the close
+   button (X) hides the window and DeskDeck keeps running in the tray (notification area), so your
+   phone stays connected; a one-time balloon says so. To quit, use **Exit DeskDeck** at the bottom of
+   the left menu, or tray icon → **Exit**. If you prefer X to quit, change it in **Settings → Window**. *Start when I sign in* is also in Settings.
 
 Settings live in `%APPDATA%\DeskDeck\config.json`. Pairing keys in that file are encrypted with
 Windows DPAPI for your Windows user.
@@ -53,9 +57,45 @@ Windows DPAPI for your Windows user.
 To add PC apps a tile can start: PC → **Apps** tab → **Add app…** (an `.exe` or shortcut). The phone
 can only start apps in that list.
 
+## Ways to connect
+The phone tries these in order every time it connects and uses the first that answers. The pill
+shows which one is in use, e.g. `MY-PC · USB cable`.
+1. **USB cable.** Works without Wi-Fi and without Android 17's local-network permission.
+   * Phone: Settings → About phone → tap *Build number* 7 times → Developer options → **USB debugging** on.
+   * PC: install Android **SDK Platform-Tools** (it contains `adb`) and put it on PATH, or in the
+     default Android SDK folder. DeskDeck → **Settings** → tick **Allow connecting with a USB cable**.
+   * Plug in the phone and tap **Allow** on the USB-debugging prompt. DeskDeck runs
+     `adb reverse tcp:47821 tcp:47821`, so the phone reaches the PC at its own `127.0.0.1`.
+     Home shows *Cable ready*.
+   * You can even pair over the cable: start pairing on the PC and type the code on the phone.
+2. **Wi-Fi.** The address saved at pairing (needs the same network).
+3. **Bluetooth.** For when Wi-Fi is down. Pair the PC and phone in their normal Bluetooth settings
+   first. PC: DeskDeck → Settings → **Allow connecting over Bluetooth**. Phone: pill → *Ways to connect*
+   → *3. Bluetooth* → **Choose PC…** (asks for *Nearby devices* on Android 12+). Bluetooth is used
+   only for an already-paired DeskDeck connection; pairing over Bluetooth isn't supported.
+
+## Edit shortcuts from the PC
+DeskDeck → **Shortcuts**. While the phone is connected you see its pages and tiles. Click a tile
+(or an empty one) to choose: PC keyboard shortcut (click the box and press the keys; tick *Add
+Windows key* for Win combos), website, PC app (from your allowed list, with *Add app…* right
+there), media key, mic mute, or a phone link. Pick a name, icon and colour and **Save to phone**.
+The phone checks the tile with the same rules as its own editor and saves it; the PC shows *Saved
+on the phone* or the reason it was refused (for example *Win+L is reserved by Windows*). Phone apps
+can only be chosen on the phone. Grid size and pages are set on the phone.
+
+## Pages and grid size (phone)
+**Edit** → the tool row above the tiles:
+* **Grid 2 × 3** → choose 2×2, 2×3, 3×3 or 3×4. In landscape the grid turns sideways. Making the
+  grid smaller never deletes shortcuts: the ones that no longer fit move to free spots on later
+  pages, or to new pages (a change that would need more than 8 pages is refused).
+* **+ Page** adds an empty page (up to 8). **Rename** names the current page. **Delete page**
+  removes it after asking. **Starter tiles** puts the starter shortcuts back on the first page.
+* Swipe left/right to change pages; the dots and page name under the grid show where you are.
+* Tapping an **empty tile** opens the editor straight away, even outside Edit mode.
+
 ## Use
 * **Edit** (top right) → tap any tile. Choose what it does, name, icon, colour, position, or *Clear
-  this tile*. **Done** to leave Edit mode. **Starter tiles** restores the defaults.
+  this tile*. **Done** to leave Edit mode.
 * Phone tile types: *Phone app* (any app with a launcher icon), *Phone link* (https, mailto:, tel:,
   geo:, or an app's own link; file/content/intent/javascript links are refused).
 * Tap the **clock** for clock options: *Digital*, *Analog* or *Stacked* style, the time-of-day
@@ -99,6 +139,13 @@ Taps are never queued or replayed after reconnecting.
 * No shell, no arbitrary paths: the phone can send only a key combination, a media key, the id
   of an app you allowed, an http/https web address (opened by the default browser), or a mic toggle. The companion runs as your user, asInvoker, never elevated.
 * Phone stores the pairing key encrypted with an Android Keystore key; app backup is disabled.
+* USB and Bluetooth are just other pipes for the same protocol: a USB or Bluetooth connection still
+  has to pass the paired-key handshake, and nothing runs before that. The USB link needs USB
+  debugging, which you turn on and approve on the phone; DeskDeck only asks adb for a port reverse.
+  Bluetooth uses only devices you already paired in Android's settings (no scanning).
+* Tile edits from the PC come only over an authenticated connection, and the phone re-checks them
+  (same shortcut and link rules, keeps its own tile ids) before saving. The phone's layout is sent
+  only to the paired PC and contains no pairing secrets.
 
 ## Build from source
 
@@ -129,7 +176,9 @@ publish\DeskDeckCompanion.exe
 * `app/.../model` – tile and action model (serialisable, versioned layout file).
 * `app/.../data` – layout file and pairing storage.
 * `app/.../actions` – phone-side actions.
-* `app/.../net` – protocol and connection manager (no Android imports; tested on a desktop JVM).
+* `app/.../net` – protocol, transports (Wi-Fi/USB sockets) and connection manager (no Android
+  imports; tested on a desktop JVM). `app/.../bluetooth` – the Android Bluetooth link.
 * `app/.../ui` – Compose screens.
 * `windows/DeskDeck.Core` – protocol/server shared by the tray app and tests; the Windows-only parts
-  (SendInput, DPAPI, WinForms) are isolated in `DeskDeck.Companion`.
+  (SendInput, DPAPI, WinForms, adb bridge and Bluetooth listener in `Bridges.cs`) are isolated in
+  `DeskDeck.Companion`.

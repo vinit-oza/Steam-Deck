@@ -1,6 +1,11 @@
 package com.deskdeck.app
 
 import com.deskdeck.app.model.DeckLayout
+import com.deskdeck.app.model.DeckPage
+import com.deskdeck.app.model.GridSize
+import com.deskdeck.app.model.LayoutCodec
+import com.deskdeck.app.model.PcOpenUrl
+import kotlinx.serialization.json.jsonObject
 import com.deskdeck.app.model.Defaults
 import com.deskdeck.app.model.Hotkeys
 import com.deskdeck.app.model.LinkRules
@@ -53,22 +58,70 @@ class ModelTest {
         assertTrue(PairingPayload.manual("192.168.1.2", "47821", "ABC").isFailure)
     }
 
-    @Test fun layoutAlwaysHasSixTilesAndMovesKeepOthers() {
-        val l = DeckLayout(tiles = listOf(Tile("a"), Tile("a"))).normalized()
-        assertEquals(6, l.tiles.size)
-        assertEquals(6, l.tiles.map { it.id }.toSet().size)
-        val d = Defaults.layout().normalized()
-        val moved = d.move(0, 3, d.tiles[0].copy(label = "X"))
-        assertEquals(listOf("t2", "t3", "t4", "t1", "t5", "t6"), moved.tiles.map { it.id })
-        assertEquals("X", moved.tiles[3].label)
+    @Test fun layoutPagesAlwaysFillTheGridAndMovesKeepOthers() {
+        val l = DeckLayout(pages = listOf(DeckPage("p", tiles = listOf(Tile("a"), Tile("a"))))).normalized()
+        assertEquals(6, l.page(0).tiles.size)
+        assertEquals(6, l.allTiles.map { it.id }.toSet().size)
+        val d = Defaults.layout()
+        val moved = d.move(0, 0, 3, d.tile(0, 0).copy(label = "X"))
+        assertEquals(listOf("t2", "t3", "t4", "t1", "t5", "t6"), moved.page(0).tiles.map { it.id })
+        assertEquals("X", moved.tile(0, 3).label)
+    }
+
+    @Test fun version1FilesMigrateToOnePage() {
+        val v1 = """{"version":1,"tiles":[{"id":"a","label":"Hi","action":{"type":"pc_hotkey","combo":"Ctrl+K"}}]}"""
+        val l = LayoutCodec.decode(v1)
+        assertEquals(2, l.version)
+        assertEquals(GridSize(2, 3), l.grid)
+        assertEquals(1, l.pageCount)
+        assertEquals(PcHotkey("Ctrl+K"), l.tile(0, 0).action)
+        assertEquals(6, l.page(0).tiles.size)
+    }
+
+    @Test fun shrinkingTheGridMovesShortcutsInsteadOfDroppingThem() {
+        val d = Defaults.layout() // 2x3 with six shortcuts
+        val small = d.withGrid(GridSize(2, 2))!!
+        assertEquals(2, small.pageCount)
+        assertEquals(d.allTiles.filter { !it.isEmpty }.map { it.id }, small.allTiles.filter { !it.isEmpty }.map { it.id })
+        val big = small.withGrid(GridSize(3, 4))!!
+        assertEquals(12, big.page(0).tiles.size)
+        assertEquals(6, big.allTiles.count { !it.isEmpty })
+        // Too many shortcuts for 8 pages of 2x2 is refused rather than losing any.
+        val full = DeckLayout(grid = GridSize(3, 4), pages = (1..8).map { p -> DeckPage("p$p", tiles = (1..12).map { Tile("t$p-$it", action = PcHotkey("F$it")) }) }).normalized()
+        assertEquals(null, full.withGrid(GridSize(2, 2)))
+    }
+
+    @Test fun pagesCanBeAddedRenamedAndDeleted() {
+        var l = Defaults.layout()
+        repeat(10) { l = l.addPage("P") }
+        assertEquals(DeckLayout.MAX_PAGES, l.normalized().pageCount)
+        l = l.renamePage(1, "  Streaming  ").normalized()
+        assertEquals("Streaming", l.page(1).name)
+        l = l.deletePage(1)
+        assertEquals(DeckLayout.MAX_PAGES - 1, l.pageCount)
+        var one = Defaults.layout()
+        one = one.deletePage(0)
+        assertEquals(1, one.pageCount) // the last page stays
+    }
+
+    @Test fun tilesFromThePcAreCheckedLikeThePhoneEditor() {
+        fun tile(action: String) = kotlinx.serialization.json.Json.parseToJsonElement("""{"id":"pc","label":"L","icon":"star","color":"GREEN","action":$action}""").jsonObject
+        val ok = LayoutCodec.tileFromPc(tile("""{"type":"pc_hotkey","combo":"ctrl+shift+m"}"""), "keep").getOrThrow()
+        assertEquals("keep", ok.id)
+        assertEquals(PcHotkey("Ctrl+Shift+M"), ok.action)
+        assertEquals(PcOpenUrl("https://www.youtube.com"), LayoutCodec.tileFromPc(tile("""{"type":"pc_url","url":"www.youtube.com"}"""), "k").getOrThrow().action)
+        assertTrue(LayoutCodec.tileFromPc(tile("""{"type":"pc_hotkey","combo":"Win+L"}"""), "k").isFailure)
+        assertTrue(LayoutCodec.tileFromPc(tile("""{"type":"pc_url","url":"javascript:alert(1)"}"""), "k").isFailure)
+        assertTrue(LayoutCodec.tileFromPc(tile("""{"type":"phone_link","uri":"file:///sdcard/x"}"""), "k").isFailure)
+        assertTrue(LayoutCodec.tileFromPc(tile("""{"type":"shell","cmd":"rm"}"""), "k").isFailure)
+        assertEquals(null, LayoutCodec.tileFromPc(tile("null"), "k").getOrThrow().action)
     }
 
     @Test fun layoutJsonRoundTrip() {
-        val d = Defaults.layout().replace(5, Tile("t6", "Mine", "star", action = PcHotkey("Ctrl+Alt+K")))
-        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true; classDiscriminator = "type"; prettyPrint = true }
-        val json = codec.encodeToString(DeckLayout.serializer(), d)
-        assertEquals(d, codec.decodeFromString(DeckLayout.serializer(), json))
-        assertTrue(json.contains("\"type\": \"pc_hotkey\""))
+        val d = Defaults.layout().replace(0, 5, Tile("t6", "Mine", "star", action = PcHotkey("Ctrl+Alt+K"))).addPage("Two").normalized()
+        val json = LayoutCodec.encode(d)
+        assertEquals(d, LayoutCodec.decode(json))
+        assertTrue(json.contains("\"type\":\"pc_hotkey\""))
     }
 
     @Test fun hkdfMatchesRfc5869Case1() {
