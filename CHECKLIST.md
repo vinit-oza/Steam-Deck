@@ -56,7 +56,7 @@ Windows version you used.
 | 26 server tests (xUnit): pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
 | Phone connection code vs. the real Windows server code (TestHost records actions instead of pressing keys): wrong code, pair, connect, hotkey/media/launch, PC drops link, offline taps not sent, reconnect with no replay, pause/resume, revoke, re-pair, forget | Passed, 3 of 3 runs |
 | Phone model tests (shortcut grammar, link rules, QR payload, layout save format, HKDF vector) | Passed |
-| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear) | See the latest note in the thread |
+| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |
 | On real Windows (SendInput, DPAPI, tray, firewall prompt, QR display) | **Untested** |
 | Responsiveness on old hardware | **Untested** |
