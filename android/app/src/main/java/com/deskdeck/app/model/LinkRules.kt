@@ -10,6 +10,16 @@ object LinkRules {
         data class Invalid(val message: String) : Result
     }
 
+    /** For PC website tiles: only http/https, "www.youtube.com" becomes "https://www.youtube.com". */
+    fun checkWeb(input: String?): Result = when (val r = check(input)) {
+        is Result.Invalid -> r
+        is Result.Ok -> when {
+            r.scheme != "http" && r.scheme != "https" -> Result.Invalid("Use a web address such as www.youtube.com")
+            r.uri.substringAfter("://").substringBefore('/').substringBefore('?').let { h -> '@' in h || '.' !in h } -> Result.Invalid("That doesn't look like a web address")
+            else -> r
+        }
+    }
+
     fun check(input: String?): Result {
         val raw = input?.trim().orEmpty()
         if (raw.isEmpty()) return Result.Invalid("Enter a link")

@@ -19,6 +19,8 @@ internal sealed class WindowsExecutor(IDeckStore store) : IActionExecutor
         HotkeyAction h => SendCombo(h.Combo),
         MediaAction m => SendMedia(m.Key),
         LaunchAction l => Launch(l.AppId),
+        OpenUrlAction u => OpenUrl(u.Url),
+        MicToggleAction => ToggleMic(),
         _ => ActionResult.Failed("Unsupported action"),
     };
 
@@ -52,6 +54,29 @@ internal sealed class WindowsExecutor(IDeckStore store) : IActionExecutor
         var err = Native.Send([Native.Key(vk, true, false), Native.Key(vk, true, true)]);
         if (err != null) return ActionResult.Failed($"Windows didn't accept the media key ({err}).");
         return ActionResult.Sent($"Sent media key {key} to Windows.");
+    }
+
+    private static ActionResult OpenUrl(Uri url)
+    {
+        // UrlRules already guarantees an http(s) address; the default browser opens it.
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+            return ActionResult.Started($"Opened {url.Host} in the PC's browser.");
+        }
+        catch (Win32Exception e)
+        {
+            return ActionResult.Failed($"Windows couldn't open {url.Host}: {e.Message}");
+        }
+    }
+
+    private static ActionResult ToggleMic()
+    {
+        var (muted, error) = MicController.Toggle();
+        if (error != null) return ActionResult.Failed(error);
+        return muted == true
+            ? new ActionResult("sent", "PC microphone is now MUTED (checked with Windows).")
+            : new ActionResult("sent", "PC microphone is now ON (checked with Windows).");
     }
 
     private ActionResult Launch(string appId)

@@ -102,6 +102,16 @@ class DashboardTest {
         assertEquals(PcHotkey("Ctrl+Shift+M"), reloaded.tiles[5].action)
     }
 
+    @Test fun clockStylesAndSkyCanBeChanged() {
+        compose.onNodeWithTag("clock-area").performClick()
+        compose.onNodeWithTag("style-ANALOG").performClick()
+        compose.onNodeWithTag("style-STACKED").performClick()
+        compose.onNodeWithTag("toggle-sky").performClick()
+        assertEquals(com.deskdeck.app.data.ClockStyle.STACKED, app.display.settings.value.clockStyle)
+        assertEquals(false, app.display.settings.value.showSky)
+        app.display.update { com.deskdeck.app.data.DisplaySettings() }
+    }
+
     @Test fun clearAndReorderTiles() {
         compose.onNodeWithTag("edit-toggle").performClick()
         compose.onNodeWithTag("tile-0").performClick()

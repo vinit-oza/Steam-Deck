@@ -1,6 +1,21 @@
 package com.deskdeck.app.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.alpha
+import com.deskdeck.app.data.DisplaySettingsRepository
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -63,11 +78,13 @@ import kotlinx.coroutines.launch
 data class Feedback(val id: Long, val outcome: Outcome, val tileIndex: Int?)
 
 @Composable
-fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, requestLocalNetwork: () -> Unit) {
+fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, display: DisplaySettingsRepository, requestLocalNetwork: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val layout by layouts.layout.collectAsState()
     val status by connection.status.collectAsState()
+    val settings by display.settings.collectAsState()
+    var showClockOptions by rememberSaveable { mutableStateOf(false) }
     var editMode by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<Int?>(null) }
     var showPc by rememberSaveable { mutableStateOf(false) }
@@ -99,20 +116,20 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, reque
     }
 
     Box(Modifier.fillMaxSize()) {
-        GlassBackground(LocalGlassQuality.current)
+        GlassBackground(LocalGlassQuality.current, settings.motion)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
             val landscape = maxWidth > maxHeight
             val topBar: @Composable () -> Unit = {
                 TopBar(status, editMode, onStatus = { showPc = true }, onEdit = { editMode = !editMode }, onReset = { confirmReset = true })
             }
             val grid: @Composable (Modifier) -> Unit = { m ->
-                TileGrid(layout.tiles, if (landscape) 3 else 2, pcAvailable, editMode, feedback, ::onTap, m)
+                TileGrid(layout.tiles, if (landscape) 3 else 2, pcAvailable, editMode, feedback, settings.motion, ::onTap, m)
             }
             if (landscape) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(0.46f).fillMaxHeight()) {
                         topBar()
-                        ClockFace(Modifier.weight(1f).fillMaxWidth())
+                        ClockArea(settings, { showClockOptions = true }, Modifier.weight(1f).fillMaxWidth())
                     }
                     Spacer(Modifier.width(12.dp))
                     grid(Modifier.weight(0.54f).fillMaxHeight())
@@ -120,8 +137,8 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, reque
             } else {
                 Column(Modifier.fillMaxSize()) {
                     topBar()
-                    ClockFace(Modifier.weight(0.40f).fillMaxWidth())
-                    grid(Modifier.weight(0.60f).fillMaxWidth())
+                    ClockArea(settings, { showClockOptions = true }, Modifier.weight(0.42f).fillMaxWidth())
+                    grid(Modifier.weight(0.58f).fillMaxWidth())
                 }
             }
         }
@@ -141,6 +158,7 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, reque
             },
         )
     }
+    if (showClockOptions) ClockOptionsDialog(settings, onChange = { n -> display.update { n } }, onClose = { showClockOptions = false })
     if (showPc) PcPanel(connection, status, requestLocalNetwork, onClose = { showPc = false })
     if (confirmReset) {
         AlertDialog(
@@ -163,8 +181,10 @@ private fun TopBar(status: PcStatus, editMode: Boolean, onStatus: () -> Unit, on
                 .testTag("pc-status").padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
-            Text(text, color = Palette.text, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            StatusDot(dot, busy = status is PcStatus.Connecting || status is PcStatus.Pairing, live = status is PcStatus.Connected)
+            AnimatedContent(text, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "status") {
+                Text(it, color = Palette.text, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Spacer(Modifier.weight(0.01f).width(8.dp))
         if (editMode) {
@@ -195,7 +215,7 @@ fun statusLine(s: PcStatus): Pair<Color, String> = when (s) {
 }
 
 @Composable
-private fun TileGrid(tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, onTap: (Int, Tile) -> Unit, modifier: Modifier) {
+private fun TileGrid(tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, motion: Boolean, onTap: (Int, Tile) -> Unit, modifier: Modifier) {
     val rows = tiles.chunked(columns)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         rows.forEachIndexed { r, row ->
@@ -207,7 +227,8 @@ private fun TileGrid(tiles: List<Tile>, columns: Int, pcAvailable: Boolean, edit
                         is Outcome.Failed -> Flash.Bad
                         is Outcome.Info -> Flash.None
                     } else Flash.None
-                    TileView(tile, index, pcAvailable, editMode, flash, onClick = { onTap(index, tile) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                    TileView(tile, index, pcAvailable, editMode, flash, if (feedback?.tileIndex == index) feedback.id else 0L, motion,
+                        onClick = { onTap(index, tile) }, modifier = Modifier.weight(1f).fillMaxHeight())
                 }
             }
         }
@@ -221,7 +242,11 @@ private fun FeedbackBar(feedback: Feedback?, onDone: (Long) -> Unit, modifier: M
         delay(if (feedback.outcome is Outcome.Failed) 4_500 else 3_000)
         onDone(id)
     }
-    AnimatedVisibility(feedback != null, modifier.padding(16.dp), enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(
+        feedback != null, modifier.padding(16.dp),
+        enter = slideInVertically(spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
+        exit = slideOutVertically(tween(250)) { it } + fadeOut(),
+    ) {
         val o = feedback?.outcome ?: return@AnimatedVisibility
         val (color, icon) = when (o) {
             is Outcome.Done -> Palette.ok to Icons.Rounded.Check
@@ -236,5 +261,21 @@ private fun FeedbackBar(feedback: Feedback?, onDone: (Long) -> Unit, modifier: M
             Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
             Text(o.message, color = Palette.text, fontSize = 15.sp, modifier = Modifier.padding(start = 10.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** Pulses while connecting, breathes softly while connected. */
+@Composable
+private fun StatusDot(color: Color, busy: Boolean, live: Boolean) {
+    val t = rememberInfiniteTransition(label = "dot")
+    val p by t.animateFloat(0f, 1f, infiniteRepeatable(tween(if (busy) 900 else 2400, easing = LinearEasing), RepeatMode.Restart), label = "p")
+    Canvas(Modifier.size(18.dp)) {
+        val c = center
+        val r = size.minDimension / 2f
+        if (busy || live) {
+            val ring = r * (0.45f + 0.55f * p)
+            drawCircle(color.copy(alpha = (1f - p) * if (busy) 0.6f else 0.35f), ring, c)
+        }
+        drawCircle(color, r * 0.42f, c)
     }
 }

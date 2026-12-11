@@ -14,6 +14,9 @@ object TileIcons {
     val all: List<Pair<String, ImageVector>> = listOf(
         "apps" to Icons.Rounded.Apps,
         "web" to Icons.Rounded.Language,
+        "video" to Icons.Rounded.SmartDisplay,
+        "tv" to Icons.Rounded.Tv,
+        "headset" to Icons.Rounded.HeadsetMic,
         "play_pause" to Icons.Rounded.PlayArrow,
         "pause" to Icons.Rounded.Pause,
         "skip_next" to Icons.Rounded.SkipNext,

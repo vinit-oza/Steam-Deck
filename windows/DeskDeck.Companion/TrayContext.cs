@@ -15,6 +15,9 @@ internal sealed class TrayContext : ApplicationContext
     public DeckServer? Server { get; private set; }
     public string? ServerError { get; private set; }
     public ActivityLog Log { get; } = new();
+    public (string name, DateTimeOffset at)? LastPaired { get; private set; }
+
+    public bool IsConnected => (Server?.Connections.Count ?? 0) > 0;
 
     private readonly NotifyIcon _tray;
     private readonly SynchronizationContext _ui;
@@ -42,7 +45,12 @@ internal sealed class TrayContext : ApplicationContext
         {
             Server = new DeckServer(Store, new WindowsExecutor(Store), Pairing, Log.Add);
             Server.ConnectionsChanged += () => Post(UpdateStatus);
-            Server.DevicePaired += (_, name) => Post(() => _tray.ShowBalloonTip(3000, "DeskDeck", $"Paired with {name}.", ToolTipIcon.Info));
+            Server.DevicePaired += (_, name) => Post(() =>
+            {
+                LastPaired = (name, DateTimeOffset.Now);
+                _tray.ShowBalloonTip(3000, "DeskDeck", $"Paired with {name}.", ToolTipIcon.Info);
+                _form?.RefreshAll();
+            });
             Server.Start();
         }
         catch (SocketException e)

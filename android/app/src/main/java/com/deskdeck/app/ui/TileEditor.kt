@@ -67,6 +67,8 @@ import com.deskdeck.app.model.OpenPhoneApp
 import com.deskdeck.app.model.PcHotkey
 import com.deskdeck.app.model.PcLaunchApp
 import com.deskdeck.app.model.PcMedia
+import com.deskdeck.app.model.PcMicToggle
+import com.deskdeck.app.model.PcOpenUrl
 import com.deskdeck.app.model.Tile
 import com.deskdeck.app.model.TileAction
 import com.deskdeck.app.model.TileColor
@@ -75,7 +77,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private enum class Kind(val label: String) {
-    NONE("Nothing"), PHONE_APP("Phone app"), PHONE_LINK("Phone link"), PC_HOTKEY("PC shortcut"), PC_APP("PC app"), PC_MEDIA("PC media")
+    NONE("Nothing"), PHONE_APP("Phone app"), PHONE_LINK("Phone link"), PC_HOTKEY("PC shortcut"), PC_WEB("PC website"),
+    PC_APP("PC app"), PC_MEDIA("PC media"), PC_MIC("PC mic mute")
 }
 
 private fun kindOf(a: TileAction?) = when (a) {
@@ -85,6 +88,8 @@ private fun kindOf(a: TileAction?) = when (a) {
     is PcHotkey -> Kind.PC_HOTKEY
     is PcLaunchApp -> Kind.PC_APP
     is PcMedia -> Kind.PC_MEDIA
+    is PcOpenUrl -> Kind.PC_WEB
+    is PcMicToggle -> Kind.PC_MIC
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -97,6 +102,7 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
     var kind by remember { mutableStateOf(kindOf(tile.action)) }
     var phoneApp by remember { mutableStateOf(tile.action as? OpenPhoneApp) }
     var link by remember { mutableStateOf((tile.action as? OpenLink)?.uri ?: "") }
+    var webUrl by remember { mutableStateOf((tile.action as? PcOpenUrl)?.url ?: "") }
     val initialCombo = (tile.action as? PcHotkey)?.combo?.let { Hotkeys.parse(it) as? Hotkeys.Result.Ok }
     var mods by remember { mutableStateOf(initialCombo?.modifiers ?: setOf("Ctrl")) }
     var key by remember { mutableStateOf(initialCombo?.key ?: "") }
@@ -106,6 +112,7 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
 
     val comboResult = Hotkeys.parse(Hotkeys.build(mods, key.trim()).takeIf { key.isNotBlank() } ?: "")
     val linkResult = LinkRules.check(link)
+    val webResult = LinkRules.checkWeb(webUrl)
     val action: TileAction? = when (kind) {
         Kind.NONE -> null
         Kind.PHONE_APP -> phoneApp
@@ -113,6 +120,8 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
         Kind.PC_HOTKEY -> (comboResult as? Hotkeys.Result.Ok)?.let { PcHotkey(it.canonical) }
         Kind.PC_APP -> pcApp
         Kind.PC_MEDIA -> PcMedia(media)
+        Kind.PC_WEB -> (webResult as? LinkRules.Result.Ok)?.let { PcOpenUrl(it.uri) }
+        Kind.PC_MIC -> PcMicToggle()
     }
     val problem: String? = when (kind) {
         Kind.NONE -> null
@@ -121,6 +130,8 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
         Kind.PC_HOTKEY -> if (key.isBlank()) "Type the main key" else (comboResult as? Hotkeys.Result.Invalid)?.message
         Kind.PC_APP -> if (pcApp == null) "Choose an app from your PC" else null
         Kind.PC_MEDIA -> null
+        Kind.PC_WEB -> (webResult as? LinkRules.Result.Invalid)?.message
+        Kind.PC_MIC -> null
     }
     fun suggestedLabel(): String = when (val a = action) {
         is OpenPhoneApp -> a.appLabel
@@ -128,6 +139,8 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
         is PcHotkey -> a.combo
         is PcLaunchApp -> a.appName
         is PcMedia -> a.key.label
+        is PcOpenUrl -> a.url.substringAfter("://").removePrefix("www.").substringBefore('/').substringBeforeLast('.').replaceFirstChar { it.uppercase() }.take(24)
+        is PcMicToggle -> "Mute PC mic"
         null -> ""
     }
 
@@ -194,6 +207,15 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
                                 }
                             }
                         }
+                        Kind.PC_WEB -> {
+                            Hint("Opens a website in the PC's default browser, for example www.youtube.com. Only http and https addresses.")
+                            OutlinedTextField(webUrl, { webUrl = it.trim() }, label = { Text("Website, such as www.youtube.com") }, singleLine = true,
+                                isError = webUrl.isNotBlank() && problem != null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().testTag("web-field"))
+                            (webResult as? LinkRules.Result.Ok)?.let { Text("Will open: ${it.uri}", color = Palette.ok, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
+                        }
+                        Kind.PC_MIC -> Hint("Mutes or unmutes your PC's default microphone for every app (Teams, Zoom, Discord, browser). " +
+                            "The phone shows the state Windows reports afterwards.")
                         Kind.PC_MEDIA -> {
                             Hint("Sends a media key to Windows. Whatever app is playing decides what happens.")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

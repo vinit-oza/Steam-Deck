@@ -5,6 +5,8 @@ import com.deskdeck.app.data.PairingStore
 import com.deskdeck.app.model.PcHotkey
 import com.deskdeck.app.model.PcLaunchApp
 import com.deskdeck.app.model.PcMedia
+import com.deskdeck.app.model.PcMicToggle
+import com.deskdeck.app.model.PcOpenUrl
 import com.deskdeck.app.model.TileAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -176,6 +178,8 @@ class ConnectionManager(
             is PcHotkey -> buildJsonObject { put("kind", "hotkey"); put("combo", a.combo) }
             is PcLaunchApp -> buildJsonObject { put("kind", "launch"); put("appId", a.appId) }
             is PcMedia -> buildJsonObject { put("kind", "media"); put("key", a.key.wire) }
+            is PcOpenUrl -> buildJsonObject { put("kind", "open_url"); put("url", a.url) }
+            is PcMicToggle -> buildJsonObject { put("kind", "mic"); put("mode", a.mode) }
             else -> throw IllegalArgumentException("Not a PC action")
         }
     }

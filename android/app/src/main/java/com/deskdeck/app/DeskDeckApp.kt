@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import com.deskdeck.app.data.DisplaySettingsRepository
 import com.deskdeck.app.data.KeystoreSecretBox
 import com.deskdeck.app.data.LayoutRepository
 import com.deskdeck.app.data.SharedPrefsPairingStore
@@ -19,10 +20,13 @@ class DeskDeckApp : Application() {
         private set
     lateinit var connection: ConnectionManager
         private set
+    lateinit var display: DisplaySettingsRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
         layouts = LayoutRepository(File(filesDir, "layout.json"))
+        display = DisplaySettingsRepository(this)
         connection = ConnectionManager(
             store = SharedPrefsPairingStore(this, KeystoreSecretBox()),
             scope = appScope,

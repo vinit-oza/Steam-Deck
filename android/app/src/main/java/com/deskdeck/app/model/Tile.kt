@@ -42,6 +42,20 @@ data class PcMedia(val key: MediaKey) : TileAction {
     override val runsOnPc get() = true
 }
 
+/** Opens an http(s) web address (e.g. www.youtube.com) in the PC's default browser. */
+@Serializable
+@SerialName("pc_url")
+data class PcOpenUrl(val url: String) : TileAction {
+    override val runsOnPc get() = true
+}
+
+/** Mutes or unmutes the PC's default microphone for all apps. */
+@Serializable
+@SerialName("pc_mic")
+data class PcMicToggle(val mode: String = "toggle") : TileAction {
+    override val runsOnPc get() = true
+}
+
 @Serializable
 enum class MediaKey(val wire: String, val label: String) {
     PLAY_PAUSE("play_pause", "Play / Pause"),
@@ -103,9 +117,9 @@ object Defaults {
             Tile("t1", "Phone settings", "settings", TileColor.SLATE, OpenPhoneApp("com.android.settings", "Settings")),
             Tile("t2", "Play / Pause", "play_pause", TileColor.VIOLET, PcMedia(MediaKey.PLAY_PAUSE)),
             Tile("t3", "Next track", "skip_next", TileColor.VIOLET, PcMedia(MediaKey.NEXT)),
-            Tile("t4", "Mute mic", "mic_off", TileColor.ROSE, PcHotkey("Ctrl+Shift+M")),
+            Tile("t4", "Mute PC mic", "mic_off", TileColor.ROSE, PcMicToggle()),
             Tile("t5", "Show desktop", "desktop", TileColor.BLUE, PcHotkey("Win+D")),
-            Tile("t6", "Weather", "cloud", TileColor.TEAL, OpenLink("https://www.google.com/search?q=weather")),
+            Tile("t6", "YouTube on PC", "video", TileColor.ORANGE, PcOpenUrl("https://www.youtube.com")),
         ),
     )
 }

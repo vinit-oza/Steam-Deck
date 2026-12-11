@@ -228,3 +228,34 @@ public class ServerTests : IAsyncLifetime
         Assert.Equal("TEST-PC", reloaded.PcName);
     }
 }
+
+public class UrlRulesTests
+{
+    [Theory]
+    [InlineData("www.youtube.com", "https://www.youtube.com/")]
+    [InlineData("https://music.youtube.com/watch?v=1", "https://music.youtube.com/watch?v=1")]
+    [InlineData("http://example.com", "http://example.com/")]
+    public void Accepts(string input, string expected)
+    {
+        Assert.True(UrlRules.TryNormalize(input, out var u, out var e), e);
+        Assert.Equal(expected, u!.AbsoluteUri);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("file:///C:/Windows/System32/calc.exe")]
+    [InlineData("ms-settings:privacy")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("https://user:pw@example.com")]
+    [InlineData("calc")]
+    [InlineData("https://exa mple.com")]
+    public void Rejects(string input) => Assert.False(UrlRules.TryNormalize(input, out _, out _));
+
+    [Fact]
+    public void ParsesNewActionKinds()
+    {
+        Assert.IsType<OpenUrlAction>(ActionParser.Parse(new JsonObject { ["kind"] = "open_url", ["url"] = "www.youtube.com" }));
+        Assert.IsType<MicToggleAction>(ActionParser.Parse(new JsonObject { ["kind"] = "mic", ["mode"] = "toggle" }));
+        Assert.Throws<ProtocolException>(() => ActionParser.Parse(new JsonObject { ["kind"] = "open_url", ["url"] = "file:///c:/x" }));
+    }
+}

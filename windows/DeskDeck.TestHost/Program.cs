@@ -36,7 +36,7 @@ sealed class LoggingExecutor(string logFile) : IActionExecutor
 {
     public ActionResult Execute(DeckAction action)
     {
-        var desc = action switch { HotkeyAction h => "hotkey " + h.Combo, MediaAction m => "media " + m.Key, LaunchAction l => "launch " + l.AppId, _ => action.ToString() };
+        var desc = action switch { HotkeyAction h => "hotkey " + h.Combo, MediaAction m => "media " + m.Key, LaunchAction l => "launch " + l.AppId, OpenUrlAction u => "url " + u.Url.AbsoluteUri, MicToggleAction => "mic toggle", _ => action.ToString() };
         Console.WriteLine("ACTION " + desc);
         File.AppendAllText(logFile, desc + "\n");
         return ActionResult.Sent("(test host) " + desc);

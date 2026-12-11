@@ -10,7 +10,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -82,14 +93,18 @@ fun Modifier.glass(tint: Color, shape: Shape, quality: GlassQuality, strength: F
 }
 
 @Composable
-fun GlassBackground(quality: GlassQuality) {
+fun GlassBackground(quality: GlassQuality, motion: Boolean = false) {
+    // Slow drifting colour glows. The animated value is read only while drawing.
+    val drift = if (motion) {
+        rememberInfiniteTransition(label = "bg").animateFloat(0f, 1f, infiniteRepeatable(tween(40_000, easing = LinearEasing), RepeatMode.Restart), label = "d")
+    } else remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.bgTop, Palette.bgBottom)))) {
-        // Static coloured glows. Drawn once; blurred only on capable phones.
         Canvas(Modifier.fillMaxSize().then(if (quality == GlassQuality.High) Modifier.blur(48.dp) else Modifier)) {
+            val a = drift.value * 2f * PI.toFloat()
             val glows = listOf(
-                Triple(Offset(size.width * 0.15f, size.height * 0.15f), Color(0xFF2563EB), 0.55f),
-                Triple(Offset(size.width * 0.9f, size.height * 0.45f), Color(0xFF0D9488), 0.5f),
-                Triple(Offset(size.width * 0.35f, size.height * 0.95f), Color(0xFF7C3AED), 0.45f),
+                Triple(Offset(size.width * (0.15f + 0.12f * sin(a)), size.height * (0.15f + 0.08f * cos(a))), Color(0xFF2563EB), 0.55f),
+                Triple(Offset(size.width * (0.9f - 0.12f * cos(a)), size.height * (0.45f + 0.10f * sin(a))), Color(0xFF0D9488), 0.5f),
+                Triple(Offset(size.width * (0.35f + 0.15f * sin(a + 2f)), size.height * (0.95f - 0.06f * cos(a))), Color(0xFF7C3AED), 0.45f),
             )
             for ((c, col, r) in glows) {
                 val radius = size.minDimension * r

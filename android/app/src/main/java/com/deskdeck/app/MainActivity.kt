@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalGlassQuality provides quality) {
                 DeskDeckTheme {
-                    DeskDeckRoot(app.layouts, app.connection, requestLocalNetwork = ::requestLocalNetwork)
+                    DeskDeckRoot(app.layouts, app.connection, app.display, requestLocalNetwork = ::requestLocalNetwork)
                 }
             }
         }

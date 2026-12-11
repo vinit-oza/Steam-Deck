@@ -58,7 +58,13 @@ can only start apps in that list.
   this tile*. **Done** to leave Edit mode. **Starter tiles** restores the defaults.
 * Phone tile types: *Phone app* (any app with a launcher icon), *Phone link* (https, mailto:, tel:,
   geo:, or an app's own link; file/content/intent/javascript links are refused).
-* PC tile types: *PC shortcut* (tick Ctrl/Alt/Shift/Win and type the main key: letters, digits,
+* Tap the **clock** for clock options: *Digital*, *Analog* or *Stacked* style, the time-of-day
+  **sky** above it (sun moving across the day, sunset colours, moon and twinkling stars at night),
+  and **Motion effects** (drifting glow, rolling digits, tile wiggle in Edit mode). Turn motion off on
+  the oldest phones or to save battery on an always-on desk clock.
+* PC tile types: *PC website* (type e.g. `www.youtube.com`; it opens in the PC's default browser;
+  http/https only), *PC mic mute* (mutes/unmutes the PC's default microphone for every app and
+  reports the state Windows reads back), *PC shortcut* (tick Ctrl/Alt/Shift/Win and type the main key: letters, digits,
   F1–F24, Space, Enter, Esc, Tab, arrows, Home/End, PageUp/PageDown, Delete, Insert, PrintScreen,
   Num0–9, and the punctuation keys `;` `=` `,` `-` `.` `/` `\` `[` `]` `'` and backquote), *PC app*, *PC media* (play/pause, next, previous, stop, volume, mute).
 * After a PC tap the bar at the bottom shows what Windows reported, e.g.
@@ -90,8 +96,8 @@ Taps are never queued or replayed after reconnecting.
   Every tap carries a unique id; the PC also refuses an id it has already run.
 * Before authentication the PC answers only pairing (when you opened a pairing window) or the
   handshake. Nothing runs before that. Repeated failures from one address are throttled.
-* No shell, no arbitrary paths: the phone can send only a key combination, a media key, or the id
-  of an app you allowed. The companion runs as your user, asInvoker, never elevated.
+* No shell, no arbitrary paths: the phone can send only a key combination, a media key, the id
+  of an app you allowed, an http/https web address (opened by the default browser), or a mic toggle. The companion runs as your user, asInvoker, never elevated.
 * Phone stores the pairing key encrypted with an Android Keystore key; app backup is disabled.
 
 ## Build from source

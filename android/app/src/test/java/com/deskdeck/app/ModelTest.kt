@@ -34,6 +34,14 @@ class ModelTest {
         }
     }
 
+    @Test fun pcWebsiteRules() {
+        assertEquals("https://www.youtube.com", (LinkRules.checkWeb("www.youtube.com") as LinkRules.Result.Ok).uri)
+        assertTrue(LinkRules.checkWeb("https://music.youtube.com/x") is LinkRules.Result.Ok)
+        listOf("mailto:a@b.com", "spotify:x", "file:///c:/x", "https://user@evil.com", "youtube").forEach {
+            assertTrue(it, LinkRules.checkWeb(it) is LinkRules.Result.Invalid)
+        }
+    }
+
     @Test fun pairingPayloadFromQrAndManual() {
         val p = PairingPayload.fromQr("deskdeck://pair?v=1&h=192.168.1.20%2C10.0.0.4&p=47821&c=ABCDE12345&n=MY-PC").getOrThrow()
         assertEquals(listOf("192.168.1.20", "10.0.0.4"), p.hosts)

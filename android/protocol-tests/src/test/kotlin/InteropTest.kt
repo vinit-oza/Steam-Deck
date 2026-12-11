@@ -4,6 +4,8 @@ import com.deskdeck.app.model.MediaKey
 import com.deskdeck.app.model.PcHotkey
 import com.deskdeck.app.model.PcLaunchApp
 import com.deskdeck.app.model.PcMedia
+import com.deskdeck.app.model.PcMicToggle
+import com.deskdeck.app.model.PcOpenUrl
 import com.deskdeck.app.net.ConnectionManager
 import com.deskdeck.app.net.PairingPayload
 import com.deskdeck.app.net.PcProtocol
@@ -71,7 +73,9 @@ class InteropTest {
         assertEquals("sent", r1.status); assertTrue(r1.detail, r1.detail.contains("Ctrl+Shift+M"))
         assertEquals("sent", cm.send(PcMedia(MediaKey.PLAY_PAUSE)).status)
         assertEquals("sent", cm.send(PcLaunchApp(connected.apps[0].id, "Notepad")).status)
-        assertEquals(listOf("hotkey Ctrl+Shift+M", "media PlayPause", "launch ${connected.apps[0].id}"), actions)
+        assertEquals("sent", cm.send(PcOpenUrl("https://www.youtube.com")).status)
+        assertEquals("sent", cm.send(PcMicToggle()).status)
+        assertEquals(listOf("hotkey Ctrl+Shift+M", "media PlayPause", "launch ${connected.apps[0].id}", "url https://www.youtube.com/", "mic toggle"), actions)
 
         step("PC drops the connection: taps while offline fail and are never replayed after reconnect")
         host("kick")
@@ -80,9 +84,9 @@ class InteropTest {
         assertEquals("offline", offline.status)
         waitFor { it is PcStatus.Connected }
         delay(1500)
-        assertEquals("no duplicate or stale actions after reconnect", 3, actions.size)
+        assertEquals("no duplicate or stale actions after reconnect", 5, actions.size)
         assertEquals("sent", cm.send(PcHotkey("F13")).status)
-        assertEquals(4, actions.size)
+        assertEquals(6, actions.size)
 
         step("phone pauses (screen off) and resumes: reconnects without replay")
         cm.setActive(false)
@@ -90,7 +94,7 @@ class InteropTest {
         cm.setActive(true)
         waitFor { it is PcStatus.Connected }
         delay(500)
-        assertEquals(4, actions.size)
+        assertEquals(6, actions.size)
 
         step("PC revokes the phone: live connection closes and reconnects are refused")
         host("revoke")
@@ -108,7 +112,7 @@ class InteropTest {
         val c = PcProtocol.open(listOf("127.0.0.1"), port)
         val e = runCatching { PcProtocol.startSession(c, old.deviceId, old.psk) }.exceptionOrNull()
         assertTrue("old credentials rejected: $e", e is ProtocolError && e.code == "unknown_device")
-        assertEquals(4, actions.size)
+        assertEquals(6, actions.size)
         step("done")
     }
 }

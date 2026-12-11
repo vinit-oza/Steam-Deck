@@ -9,6 +9,10 @@ public abstract record DeckAction;
 public sealed record HotkeyAction(KeyCombo Combo) : DeckAction;
 public sealed record LaunchAction(string AppId) : DeckAction;
 public sealed record MediaAction(MediaKey Key) : DeckAction;
+/// <summary>Opens an http(s) web address in the PC's default browser. Nothing else is accepted.</summary>
+public sealed record OpenUrlAction(Uri Url) : DeckAction;
+/// <summary>Toggles the Windows default microphone's mute (system-wide, not one app's hotkey).</summary>
+public sealed record MicToggleAction : DeckAction;
 
 /// <summary>
 /// Outcome reported back to the phone. "sent" means Windows accepted the input; it does not mean the
@@ -55,6 +59,13 @@ public static class ActionParser
                 var key = Msg.Str(a, "key");
                 if (!MediaNames.TryGetValue(key, out var mk)) throw new ProtocolException("bad_action", $"Unknown media key '{key}'");
                 return new MediaAction(mk);
+            case "open_url":
+                if (!UrlRules.TryNormalize(Msg.Str(a, "url"), out var uri, out var uerr)) throw new ProtocolException("bad_action", uerr);
+                return new OpenUrlAction(uri!);
+            case "mic":
+                var mode = Msg.OptStr(a, "mode") ?? "toggle";
+                if (mode != "toggle") throw new ProtocolException("bad_action", $"Unknown mic mode '{mode}'");
+                return new MicToggleAction();
             default:
                 throw new ProtocolException("unsupported", $"This PC companion doesn't support '{kind}' actions");
         }
@@ -74,5 +85,25 @@ public sealed class RecordingExecutor : IActionExecutor
             HotkeyAction h => ActionResult.Sent($"(test host) recorded {h.Combo}"),
             _ => ActionResult.Sent($"(test host) recorded {action}"),
         };
+    }
+}
+
+public static class UrlRules
+{
+    /// <summary>Accepts "www.youtube.com" or "https://…"; only http and https, no credentials, max 2048 chars.</summary>
+    public static bool TryNormalize(string? input, out Uri? uri, out string error)
+    {
+        uri = null; error = "";
+        var raw = (input ?? "").Trim();
+        if (raw.Length == 0) { error = "Web address is empty"; return false; }
+        if (raw.Length > 2048) { error = "Web address is too long"; return false; }
+        if (raw.Any(char.IsWhiteSpace) || raw.Any(char.IsControl)) { error = "Web addresses can't contain spaces"; return false; }
+        if (!raw.Contains("://")) raw = "https://" + raw;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps))
+        { error = "Only http:// and https:// web addresses can be opened on the PC"; return false; }
+        if (!string.IsNullOrEmpty(u.UserInfo)) { error = "Web addresses with a user name or password aren't allowed"; return false; }
+        if (!u.Host.Contains('.') && u.Host != "localhost") { error = "That doesn't look like a web address"; return false; }
+        uri = u;
+        return true;
     }
 }
