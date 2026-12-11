@@ -61,6 +61,8 @@ class ConnectionManager(
 
     fun pairedPc(): PairedPc? = store.load()
 
+    fun hasLocalNetworkAccess(): Boolean = localNetworkAllowed()
+
     /** Called when the dashboard becomes visible (true) or hidden (false). */
     fun setActive(on: Boolean) {
         active = on
@@ -137,7 +139,7 @@ class ConnectionManager(
         _status.value = PcStatus.Pairing(payload.pcName ?: payload.hosts.first())
         val result = withContext(Dispatchers.IO) {
             try {
-                if (!localNetworkAllowed()) throw ProtocolError("permission", "Allow local network access first.")
+                if (!localNetworkAllowed()) throw ProtocolError("permission", "Local network access is off for DeskDeck. Allow it, then tap Pair again.")
                 val conn = PcProtocol.open(payload.hosts, payload.port)
                 try {
                     val r = PcProtocol.pair(conn, payload.code, phoneName)

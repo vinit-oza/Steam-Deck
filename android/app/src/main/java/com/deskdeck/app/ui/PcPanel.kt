@@ -1,7 +1,12 @@
 package com.deskdeck.app.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import com.deskdeck.app.DeskDeckApp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -69,13 +74,41 @@ fun PcPanel(connection: ConnectionManager, status: PcStatus, requestLocalNetwork
         if (granted) scanning = true else message = false to "Camera access was refused. You can type the address and code instead."
     }
 
-    fun pair(payload: PairingPayload) {
+    var pendingPair by remember { mutableStateOf<PairingPayload?>(null) }
+    var showSettingsHint by remember { mutableStateOf(false) }
+
+    fun doPair(payload: PairingPayload) {
         message = null
+        showSettingsHint = false
         scope.launch {
             val r = connection.pair(payload)
             message = r.fold({ true to "Paired with $it." }, { false to (it.message ?: "Pairing failed") })
             if (r.isSuccess) code = ""
         }
+    }
+
+    // Android 17+: ask for local network access right when it's needed, then continue pairing.
+    val localNetworkPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val p = pendingPair
+        pendingPair = null
+        if (granted && p != null) doPair(p)
+        else if (!granted) {
+            showSettingsHint = true
+            message = false to "DeskDeck needs local network access to reach your PC. Tap Open settings, then Permissions, and allow Nearby devices (local network)."
+        }
+    }
+
+    fun pair(payload: PairingPayload) {
+        if (connection.hasLocalNetworkAccess() || Build.VERSION.SDK_INT < DeskDeckApp.LOCAL_NETWORK_SDK) {
+            doPair(payload)
+        } else {
+            pendingPair = payload
+            localNetworkPermission.launch(DeskDeckApp.LOCAL_NETWORK_PERMISSION)
+        }
+    }
+
+    fun openAppSettings() {
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -144,6 +177,9 @@ fun PcPanel(connection: ConnectionManager, status: PcStatus, requestLocalNetwork
                     }) { Text(if (busy) "Pairing…" else "Pair") }
                     message?.let { (ok, text) ->
                         Text(text, color = if (ok) Palette.ok else Palette.bad, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp).testTag("pair-message"))
+                    }
+                    if (showSettingsHint || (status is PcStatus.Error && status.needsPermission)) {
+                        OutlinedButton(onClick = ::openAppSettings, modifier = Modifier.padding(top = 8.dp)) { Text("Open settings") }
                     }
                     Spacer(Modifier.height(32.dp))
                 }
