@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="DeskDeck.Companion/DeskDeck.Companion.csproj" />
+  <Project Path="DeskDeck.Core.Tests/DeskDeck.Core.Tests.csproj" />
+  <Project Path="DeskDeck.Core/DeskDeck.Core.csproj" />
+  <Project Path="DeskDeck.TestHost/DeskDeck.TestHost.csproj" />
+</Solution>

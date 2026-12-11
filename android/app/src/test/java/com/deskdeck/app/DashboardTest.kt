@@ -1,0 +1,115 @@
+package com.deskdeck.app
+
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.provider.Settings
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertTextContains
+import androidx.test.core.app.ApplicationProvider
+import com.deskdeck.app.data.LayoutRepository
+import com.deskdeck.app.model.PcHotkey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** UI tests on Robolectric (a simulated Android runtime), run once for API 26 and once for API 37. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [26, 37], qualifiers = "w411dp-h891dp-xxhdpi")
+class DashboardTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private val app get() = ApplicationProvider.getApplicationContext<DeskDeckApp>()
+
+    @Before fun resetLayout() {
+        app.layouts.resetToDefaults()
+        app.layouts.awaitWrites()
+    }
+
+    private fun installSettingsApp() {
+        val pm = shadowOf(app.packageManager)
+        val component = ComponentName("com.android.settings", "com.android.settings.Settings")
+        pm.addActivityIfNotPresent(component)
+        pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+    }
+
+    @Test fun showsClockSixTilesAndPcStatus() {
+        compose.onNodeWithTag("clock-time").assertIsDisplayed()
+        (0 until 6).forEach { compose.onNodeWithTag("tile-$it").assertIsDisplayed() }
+        compose.onNodeWithTag("pc-status").assertTextContains("not paired", substring = true)
+    }
+
+    @Test fun clockFollows24HourSetting() {
+        Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "24")
+        compose.activity.sendBroadcast(Intent(Intent.ACTION_TIME_CHANGED))
+        compose.waitForIdle()
+        compose.onNodeWithTag("clock-ampm").assertDoesNotExist()
+        Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, "12")
+        compose.activity.sendBroadcast(Intent(Intent.ACTION_TIME_CHANGED))
+        compose.waitForIdle()
+        compose.onNodeWithTag("clock-ampm").assertIsDisplayed()
+    }
+
+    @Test fun phoneTileOpensInstalledAppWithoutPc() {
+        installSettingsApp()
+        compose.onNodeWithTag("tile-0").performClick()
+        val started = shadowOf(app).nextStartedActivity
+        assertNotNull("an activity should have been started", started)
+        assertEquals("com.android.settings", started.component?.packageName ?: started.`package`)
+        compose.onNodeWithTag("feedback").assertTextContains("Opened Settings", substring = true)
+    }
+
+    @Test fun missingPhoneAppShowsClearError() {
+        // Settings is not installed in this simulated phone.
+        compose.onNodeWithTag("tile-0").performClick()
+        compose.onNodeWithTag("feedback").assertTextContains("isn't installed", substring = true)
+    }
+
+    @Test fun pcTileWhileUnpairedIsNotSent() {
+        compose.onNodeWithTag("tile-3").performClick()
+        compose.onNodeWithTag("feedback").assertTextContains("Nothing was sent", substring = true)
+    }
+
+    @Test fun editTileToCustomHotkeyAndItSurvivesRestart() {
+        compose.onNodeWithTag("edit-toggle").performClick()
+        compose.onNodeWithTag("tile-5").performClick()
+        compose.onNodeWithTag("kind-PC_HOTKEY").performClick()
+        compose.onNodeWithTag("mod-Shift").performClick()
+        compose.onNodeWithTag("key-field").performTextInput("m")
+        compose.onNodeWithText("Will send: Ctrl+Shift+M").assertIsDisplayed()
+        compose.onNodeWithTag("label-field").performTextInput("Teams mute")
+        compose.onNodeWithTag("editor-save").performClick()
+        compose.onNodeWithTag("edit-toggle").performClick()
+
+        app.layouts.awaitWrites()
+        // A fresh repository reading the same file is what the app sees after a restart.
+        val reloaded = LayoutRepository(File(app.filesDir, "layout.json")).layout.value
+        assertEquals("Teams mute", reloaded.tiles[5].label)
+        assertEquals(PcHotkey("Ctrl+Shift+M"), reloaded.tiles[5].action)
+    }
+
+    @Test fun clearAndReorderTiles() {
+        compose.onNodeWithTag("edit-toggle").performClick()
+        compose.onNodeWithTag("tile-0").performClick()
+        compose.onNodeWithText("Move later").performClick()
+        compose.onNodeWithTag("editor-save").performClick()
+        assertEquals(listOf("t2", "t1"), app.layouts.layout.value.tiles.take(2).map { it.id })
+        compose.onNodeWithTag("tile-1").performClick()
+        compose.onNodeWithTag("editor-clear").performClick()
+        assertTrue(app.layouts.layout.value.tiles[1].isEmpty)
+    }
+}
