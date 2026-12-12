@@ -47,7 +47,7 @@ server.TransferChanged += u =>
     lock (seen) File.AppendAllText(Path.Combine(dir, "transfers.log"), $"{(u.Incoming ? "in" : "out")} {u.State} {u.Bytes} {u.BytesPerSecond:0} {u.Lanes} {u.Id} {u.Detail}\n");
 };
 server.LayoutChanged += id => File.WriteAllText(Path.Combine(dir, "layout.json"), server.GetLayout(id)?.ToJsonString() ?? "");
-server.EditResult += (id, ok, err) => File.AppendAllText(Path.Combine(dir, "edits.log"), (ok ? "ok" : "error " + err) + "\n");
+server.EditResult += (id, ok, err, op) => File.AppendAllText(Path.Combine(dir, "edits.log"), (ok ? "ok" : "error " + err) + "\n");
 // Same as the Windows tray app: once the last transfer ends, collect and give the memory back.
 server.TransfersIdle += () => GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 server.Start();
@@ -106,6 +106,19 @@ while ((line = Console.ReadLine()) != null)
                     ["action"] = new System.Text.Json.Nodes.JsonObject { ["type"] = "pc_hotkey", ["combo"] = "Win+L" },
                 });
             Console.WriteLine("SETTILEBAD");
+            break;
+        case "movetile":
+        case "movetilestale":
+            foreach (var c in server.Connections)
+            {
+                var lay = server.GetLayout(c.DeviceId);
+                var tiles = (lay?["pages"] as System.Text.Json.Nodes.JsonArray)?[0]?["tiles"] as System.Text.Json.Nodes.JsonArray;
+                string? id0 = tiles?[0]?["id"]?.GetValue<string>(), id1 = tiles?[1]?["id"]?.GetValue<string>();
+                // The stale variant claims the tiles are the other way round, as an out-of-date window would.
+                if (line == "movetilestale") (id0, id1) = (id1, id0);
+                await server.SendTileMoveAsync(c.DeviceId, 0, 0, id0, 0, 1, id1);
+            }
+            Console.WriteLine("MOVETILE");
             break;
         case "revoke": foreach (var d in store.Devices) store.RemoveDevice(d.Id); Console.WriteLine("REVOKED"); break;
         case "mem":

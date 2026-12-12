@@ -55,6 +55,8 @@ class DeskDeckApp : Application() {
             layoutSync = object : LayoutSync {
                 override val layouts = repo.layout.map { LayoutCodec.toJson(it) }
                 override fun applyTile(page: Int, index: Int, tile: JsonObject) = repo.applyFromPc(page, index, tile)
+                override fun moveTile(fromPage: Int, fromIndex: Int, fromId: String?, toPage: Int, toIndex: Int, toId: String?) =
+                    repo.moveFromPc(fromPage, fromIndex, fromId, toPage, toIndex, toId)
             },
             incomingFiles = DownloadsFiles(this),
             speedStore = com.deskdeck.app.files.PrefsSpeedStore(this),

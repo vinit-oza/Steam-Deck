@@ -168,6 +168,29 @@ class ModelTest {
         assertEquals(1, com.deskdeck.app.net.FileTransfer.lanesFor(50_000_000, 1))
     }
 
+    @Test fun dragSwapsTilesOnAPageAndAcrossPages() {
+        val l = Defaults.layout().normalized().addPage("Two").normalized()
+        val a = l.tile(0, 0); val b = l.tile(0, 1); val empty = l.tile(1, 3)
+        // Same page: the two swap, nothing else moves.
+        val s1 = l.swap(0, 0, 0, 1)
+        assertEquals(b, s1.tile(0, 0)); assertEquals(a, s1.tile(0, 1))
+        assertEquals(l.pages[0].tiles.drop(2), s1.pages[0].tiles.drop(2))
+        // Onto an empty spot on another page: the tile moves there and leaves an empty spot behind.
+        val s2 = l.swap(0, 0, 1, 3)
+        assertEquals(a, s2.tile(1, 3)); assertEquals(empty, s2.tile(0, 0)); assertTrue(s2.tile(0, 0).isEmpty)
+        assertEquals(s2, s2.normalized())
+        // Out of range or onto itself: unchanged.
+        assertEquals(l, l.swap(0, 0, 0, 0)); assertEquals(l, l.swap(0, 0, 5, 0)); assertEquals(l, l.swap(0, 99, 0, 1))
+        // From the PC: ids must match what the PC showed.
+        assertEquals(s1, l.moveFromPc(0, 0, a.id, 0, 1, b.id).getOrThrow())
+        assertEquals("The tiles changed on the phone. Try again.", l.moveFromPc(0, 0, b.id, 0, 1, a.id).exceptionOrNull()?.message)
+        assertEquals("That spot no longer exists", l.moveFromPc(0, 0, a.id, 7, 0, null).exceptionOrNull()?.message)
+        // The wire message.
+        val m = kotlinx.serialization.json.Json.parseToJsonElement("""{"t":"move_tile","from":{"page":0,"index":2,"id":"x"},"to":{"page":1,"index":0}}""").jsonObject
+        assertEquals(com.deskdeck.app.net.TileMove(0, 2, "x", 1, 0, null), com.deskdeck.app.net.TileMove.parse(m))
+        assertEquals(null, com.deskdeck.app.net.TileMove.parse(kotlinx.serialization.json.Json.parseToJsonElement("""{"t":"move_tile","from":{"page":0}}""").jsonObject))
+    }
+
     @Test fun clockOptionsReadSavedNamesAndLedDigits() {
         // Saved names from older versions keep working; unknown names fall back instead of crashing.
         assertEquals(com.deskdeck.app.model.ClockStyle.DIGITAL, com.deskdeck.app.model.ClockText.parse("DIGITAL", com.deskdeck.app.model.ClockStyle.BOLD))

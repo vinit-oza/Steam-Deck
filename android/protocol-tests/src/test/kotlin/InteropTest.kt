@@ -85,6 +85,10 @@ class MemoryLayouts : LayoutSync {
         state.value = cur.replace(page, index, t).normalized()
         return null
     }
+    override fun moveTile(fromPage: Int, fromIndex: Int, fromId: String?, toPage: Int, toIndex: Int, toId: String?): String? {
+        state.value = state.value.moveFromPc(fromPage, fromIndex, fromId, toPage, toIndex, toId).getOrElse { return it.message }.normalized()
+        return null
+    }
 }
 
 /**
@@ -142,6 +146,19 @@ class InteropTest {
         assertEquals("ok", edits[0])
         assertTrue(edits[1], edits[1].startsWith("error") && edits[1].contains("Win+L"))
         assertEquals(PcMedia(MediaKey.PLAY_PAUSE), layouts.state.value.tile(0, 1).action) // unchanged
+
+        step("the PC drags a tile onto another one: the phone swaps them; a move based on an old view is refused")
+        host("movetile")
+        withTimeout(10_000) { while (layouts.state.value.tile(0, 1).label != "Set from PC") delay(100) }
+        assertEquals(PcMedia(MediaKey.PLAY_PAUSE), layouts.state.value.tile(0, 0).action)
+        withTimeout(10_000) { while (File(dataDir, "edits.log").readLines().size != 3) delay(100) }
+        assertEquals("ok", File(dataDir, "edits.log").readLines()[2])
+        withTimeout(10_000) { while (!File(dataDir, "layout.json").readText().let { it.indexOf("Set from PC") > it.indexOf("\"t2\"") && it.contains("\"t2\"") }) delay(100) }
+        host("movetilestale")
+        withTimeout(10_000) { while (File(dataDir, "edits.log").readLines().size != 4) delay(100) }
+        val stale = File(dataDir, "edits.log").readLines()[3]
+        assertTrue(stale, stale.startsWith("error") && stale.contains("changed"))
+        assertEquals("Set from PC", layouts.state.value.tile(0, 1).label) // unchanged
 
         step("send a custom hotkey, a media key and an app launch")
         val r1 = cm.send(PcHotkey("Ctrl+Shift+M"))

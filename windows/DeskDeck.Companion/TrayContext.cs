@@ -85,7 +85,7 @@ internal sealed class TrayContext : ApplicationContext
                 _form?.RefreshAll();
             });
             Server.LayoutChanged += _ => Post(() => _form?.RefreshShortcuts());
-            Server.EditResult += (_, ok, err) => Post(() => _form?.ShowEditResult(ok, err));
+            Server.EditResult += (_, ok, err, op) => Post(() => _form?.ShowEditResult(ok, err, op));
             Server.Start();
             Clip = new ClipboardSync(Server, () => Store.GetFlag("clipboard", true), Log.Add);
             Clip.Post = (name, text) => Post(() => Clip.SetFromPhone(name, text));

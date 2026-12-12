@@ -1,4 +1,4 @@
-# DeskDeck 1.8: test it yourself
+# DeskDeck 1.9: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
@@ -119,6 +119,21 @@ Windows version you used.
 - [ ] O10. Connect over the USB cable instead of Wi-Fi: Files says it needs Wi-Fi; nothing is sent.
 - [ ] O11. Close the DeskDeck window (X) and check Task Manager: the "msedgewebview2" processes under DeskDeck go away and memory drops; reopening from the tray works.
 
+## S. Drag shortcuts to move them (1.9)
+Install **both** 1.9 builds (S1–S6 are the phone, S7–S12 Windows).
+- [ ] S1. Outside Edit mode, press and hold a tile: nothing lifts, and a tap runs the shortcut as before.
+- [ ] S2. Tap **Edit**. Press and hold a tile: the phone buzzes and the tile lifts under your finger. Drag it over another tile: that tile gets a yellow outline. Let go: the two have swapped.
+- [ ] S3. Drag a shortcut onto an empty tile: it moves there and its old spot is empty.
+- [ ] S4. Add a page if you have only one. Drag a tile to the right edge and hold: a yellow arrow shows, and after about half a second the next page slides in. Drop it on a spot there: it's on that page now and the bar says "Moved to <page name>". Try the left edge too.
+- [ ] S5. A quick tap on a tile in Edit mode still opens the editor. Scrolling between pages by swiping still works when you're not dragging.
+- [ ] S6. Restart the app: the moved tiles stay where you put them.
+- [ ] S7. Windows: open **Shortcuts** with the phone connected. Click a tile: the editor opens (no drag).
+- [ ] S8. Drag a tile onto another tile: a yellow-edged copy follows the mouse, the tile under it is outlined. Drop: "Moving it on the phone…" then "Moved on the phone.", and the phone shows the swap at the same moment.
+- [ ] S9. Drag a tile onto an empty tile: it moves there, on the PC and on the phone.
+- [ ] S10. Drag a tile over another page's name and hold: that page opens. Drop it on a spot there. Then drag one and drop it straight on a page name: it goes to that page's first empty spot (a full page says so and nothing moves).
+- [ ] S11. Start a drag and press Escape: nothing moves.
+- [ ] S12. With a 1.8 phone (if you still have one), drag a tile on the PC: after about 6 seconds the window says the phone needs DeskDeck 1.9 or newer, and nothing changes.
+
 ## R. New clock styles, fonts and editor (1.8)
 Install both 1.8 builds (R1–R11 are the phone, R12–R14 Windows).
 - [ ] R1. Without Edit mode, tap the clock: nothing happens and there is no "Clock style" button.
@@ -171,7 +186,7 @@ Install **both** 1.6 builds first.
 
 | Check | Result |
 |---|---|
-| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.9 MB with the clock fonts) and Android lint has no errors (warnings only) | Passed (1.8) |
+| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.9 MB with the clock fonts) and Android lint has no errors (warnings only) | Passed (1.9) |
 | Windows companion builds as a self-contained win-x64 exe | Passed (built on Linux; **not run on Windows**) |
 | 39 server tests (xUnit), including website address rules and the new action types,: pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
 | Phone connection code vs. the real Windows server code (TestHost records actions instead of pressing keys): wrong code, pair, connect, hotkey/media/launch, PC drops link, PC website, mic toggle, offline taps not sent, reconnect with no replay, pause/resume, revoke, re-pair, forget | Passed |
@@ -208,7 +223,11 @@ Install **both** 1.6 builds first.
 | 1.8 Windows: server part of the app on Linux, phone code doing a file transfer and speed test: memory kept afterwards 109 MB (1.7) → 82 MB; .NET objects held 54 MB → 8 MB; peak 110 → 93 MB. Single-file build at start: private memory 28 MB compressed → 6 MB uncompressed | Measured here; **not measured on Windows** (needs R12–R14) |
 | 1.8 Windows: 59 server tests, Windows exe builds (1.8.0, icon present, memory setting inside) | Passed; exe **not run** on Windows |
 | 1.8: Flip, Fade and Slide number changes, rendered frame by frame on a desktop | Looked right (frames in `preview-1.8/`); smoothness on a real (old) phone **untested**: needs R6–R7, R10 |
-| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button, 1.7 clock changes only in Edit mode, 1.8 clock editor: style, font, colour, number change, seconds, sky, saved after restart) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
+| 1.9: tile swap and move rules (same page, across pages, onto an empty spot, out-of-range and same-spot do nothing, moves from the PC refused when the tile ids don't match): model tests | Passed |
+| 1.9: phone code vs. real Windows server code: the PC asks the phone to swap two tiles, the phone does it, answers "ok" and saves it; a move with out-of-date tile ids is refused with the reason and nothing changes | Passed |
+| 1.9: Windows Shortcuts page driven with a real mouse in Chrome with sample data and a stand-in phone (24 checks): click still opens the editor, drag shows the copy and outlines the target, the right move is sent with both tile ids, swap shows after the phone answers, hover a page name opens it, drop on a page name uses its first empty spot, full page message, Escape cancels, refused move shows the reason, no answer for 6 s asks to update the phone, updates mid-drag wait, file-drop overlay unaffected, no script errors | Passed; **not run** in the real WebView2 window on Windows |
+| 1.9: phone drag rendered frame by frame with the real app code (Paparazzi): lift, target outline, edge arrow, page turn, drop spot on the next page | Looked right (`preview-1.9/`); with a real finger on a real phone **untested**: needs S2–S5 |
+| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button, 1.7 clock changes only in Edit mode, 1.8 clock editor: style, font, colour, number change, seconds, sky, saved after restart, 1.9 hold-and-drag swap and a short tap still opening the editor) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |
 | On real Windows (SendInput, mic mute via Windows audio API, browser opening, DPAPI, tray, new dark UI, QR display) | **Untested** |
 | New phone visuals (clock styles, sky, animations) on a screen | **Untested**: compiled only, no emulator or screenshot tool here |

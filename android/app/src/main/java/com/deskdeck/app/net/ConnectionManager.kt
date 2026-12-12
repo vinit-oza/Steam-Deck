@@ -136,6 +136,7 @@ class ConnectionManager(
                 val appsWatcher = scope.launch { s.apps.collect { apps -> (_status.value as? PcStatus.Connected)?.let { _status.value = it.copy(apps = apps) } } }
                 val layoutWatcher = layoutSync?.let { sync ->
                     s.onSetTile = { page, index, tile -> sync.applyTile(page, index, tile) }
+                    s.onMoveTile = { m -> sync.moveTile(m.fromPage, m.fromIndex, m.fromId, m.toPage, m.toIndex, m.toId) }
                     scope.launch(Dispatchers.IO) { sync.layouts.collect { s.sendLayout(it) } }
                 }
                 val liveWatcher = scope.launch { s.live.collect { _live.value = it } }
@@ -451,6 +452,9 @@ interface LayoutSync {
     val layouts: kotlinx.coroutines.flow.Flow<JsonObject>
     /** Applies a tile edit from the PC. Returns null on success, or why it was refused. */
     fun applyTile(page: Int, index: Int, tile: JsonObject): String?
+    /** Swaps two tiles (drag and drop in the PC's window). Returns null on success, or why it was refused. */
+    fun moveTile(fromPage: Int, fromIndex: Int, fromId: String?, toPage: Int, toIndex: Int, toId: String?): String? =
+        "This phone can't move tiles from the PC"
 }
 
 /** Controls on the phone's home page. */

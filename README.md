@@ -1,4 +1,4 @@
-# DeskDeck (version 1.8)
+# DeskDeck (version 1.9)
 
 Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
 page, up to 8 swipeable pages). Tiles can run
@@ -103,6 +103,11 @@ The phone checks the tile with the same rules as its own editor and saves it; th
 on the phone* or the reason it was refused (for example *Win+L is reserved by Windows*). Phone apps
 can only be chosen on the phone. Grid size and pages are set on the phone.
 
+**Move a shortcut (1.9):** drag a tile onto another tile to swap the two, or onto an empty tile to move it
+there. To move it to another page, hold it over that page's name for a moment (the page opens, then drop it
+where you want), or drop it right on the page name to put it in that page's first empty spot. Escape
+cancels. The phone makes the move and sends back its tiles, so the window shows what the phone really has.
+
 ## Pages and grid size (phone)
 **Edit** → the tool row above the tiles:
 * **Grid 2 × 3** → choose 2×2, 2×3, 3×3 or 3×4. In landscape the grid turns sideways. Making the
@@ -111,6 +116,10 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
 * **+ Page** adds an empty page (up to 8). **Rename** names the current page. **Delete page**
   removes it after asking. **Starter tiles** puts the starter shortcuts back on the first page.
 * Swipe left/right to change pages; the dots and page name under the grid show where you are.
+* **Move a shortcut (1.9):** in Edit mode, press and hold a tile until the phone buzzes, then drag it. Drop
+  it on another tile to swap the two, or on an empty tile to move it there. To take it to another page,
+  hold it against the left or right edge of the screen: after about half a second the page turns (keep
+  holding to go further), then drop it.
 * Tapping an **empty tile** opens the editor straight away, even outside Edit mode.
 
 ## Use
@@ -134,6 +143,22 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
 * If the active window runs as administrator, Windows blocks input from the companion (it never
   elevates). The phone shows "blocked" when the companion can detect that.
 * Ctrl+Alt+Delete and Win+L are refused: Windows reserves them.
+
+### New in 1.9
+**Drag shortcuts to move them, on the phone and in the Windows app.**
+* **Phone:** tap **Edit**, then press and hold a tile until the phone buzzes and drag it. The tile lifts and
+  follows your finger, its old spot goes faint and the spot it will land on gets a yellow outline. Drop it on
+  another tile and the two swap places; drop it on an empty tile and it simply moves there. Hold it at the
+  left or right edge to turn to the previous or next page (a yellow arrow shows at that edge), then drop it.
+  A short tap still opens the tile editor, and nothing moves outside Edit mode.
+* **Windows:** in **Shortcuts**, drag a tile with the mouse onto another tile (swap) or an empty one (move).
+  Hover a page name to open that page while dragging, or drop on the page name to use its first empty spot.
+  The window says *Moved on the phone* once the phone has done it.
+* **Safety:** the PC only asks; the phone checks that both tiles are still the ones the PC saw and refuses
+  with *The tiles changed on the phone. Try again.* if not, so a stale window can't move the wrong tile.
+  Moves use the same encrypted, paired connection as tile edits. Nothing new listens on the network.
+* **Both apps need 1.9.** A 1.8 phone ignores the move, and after 6 seconds the Windows window says the
+  phone needs DeskDeck 1.9 or newer.
 
 ### New in 1.8
 **New clock and clock editor.** In **Edit** mode the clock shows a yellow **Clock style** button. It opens a

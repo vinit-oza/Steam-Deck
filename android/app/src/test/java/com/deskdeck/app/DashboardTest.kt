@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertTextContains
@@ -156,6 +157,26 @@ class DashboardTest {
         compose.onNodeWithTag("tile-1").performClick()
         compose.onNodeWithTag("editor-clear").performClick()
         assertTrue(app.layouts.layout.value.tile(0, 1).isEmpty)
+    }
+
+    @Test fun dragATileOntoAnotherSwapsThem() {
+        goToTiles()
+        compose.onNodeWithTag("edit-toggle").performClick()
+        val from = compose.onNodeWithTag("tile-1").fetchSemanticsNode().boundsInRoot
+        val to = compose.onNodeWithTag("tile-4").fetchSemanticsNode().boundsInRoot
+        val step = (to.center - from.center) / 4f
+        compose.onNodeWithTag("tile-1").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 150)
+            repeat(4) { moveBy(step) }
+        }
+        compose.onNodeWithTag("drop-target").assertExists()
+        compose.onNodeWithTag("tile-1").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals(listOf("t1", "t5", "t3", "t4", "t2", "t6"), app.layouts.layout.value.page(0).tiles.map { it.id })
+        // A short press still opens the editor rather than starting a drag.
+        compose.onNodeWithTag("tile-0").performClick()
+        compose.onNodeWithTag("editor-save").assertIsDisplayed()
     }
 
     @Test fun gridSizeAndPagesFromEditMode() {

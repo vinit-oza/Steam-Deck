@@ -14,8 +14,8 @@ android {
         applicationId = "com.deskdeck.app"
         minSdk = 26          // Android 8.0
         targetSdk = 37       // Android 17
-        versionCode = 10
-        versionName = "1.8.0"
+        versionCode = 11
+        versionName = "1.9.0"
     }
 
     buildTypes {

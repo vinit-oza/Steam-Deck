@@ -59,6 +59,14 @@ class LayoutRepository(private val file: File) {
         return null
     }
 
+    /** Swaps two tiles as asked by the PC (drag and drop in its window). Returns null on success, or why not. */
+    @Synchronized
+    fun moveFromPc(fromPage: Int, fromIndex: Int, fromId: String?, toPage: Int, toIndex: Int, toId: String?): String? {
+        val next = _layout.value.moveFromPc(fromPage, fromIndex, fromId, toPage, toIndex, toId).getOrElse { return it.message }
+        update { next }
+        return null
+    }
+
     /** Blocks until pending writes reach disk. Used by tests. */
     fun awaitWrites() {
         writer.submit {}.get(5, TimeUnit.SECONDS)

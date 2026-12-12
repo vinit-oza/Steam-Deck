@@ -218,6 +218,7 @@ class PcSession internal constructor(
 
     /** Called (on a background thread) when the PC asks to change a tile. Returns null if applied, else the reason it was refused. */
     @Volatile var onSetTile: ((page: Int, index: Int, tile: JsonObject) -> String?)? = null
+    @Volatile var onMoveTile: ((TileMove) -> String?)? = null
     /** Clipboard text from the PC (only sent after this phone turned clipboard sync on). */
     @Volatile var onClipboard: ((String) -> Unit)? = null
     /** The PC offers files: (offer id, file names and sizes, total bytes). */
@@ -266,6 +267,7 @@ class PcSession internal constructor(
                     }
                     "apps" -> _apps.value = Wire.apps(m)
                     "set_tile" -> handleSetTile(m)
+                    "move_tile" -> handleMoveTile(m)
                     "status" -> _live.value = PcLive.parse(m, System.currentTimeMillis())
                     "art" -> {
                         val id = Wire.str(m, "id")
@@ -308,6 +310,20 @@ class PcSession internal constructor(
         }
         send(buildJsonObject {
             put("t", "set_tile_result"); put("ok", error == null)
+            if (error != null) put("error", error)
+        })
+    }
+
+    private fun handleMoveTile(m: JsonObject) {
+        val move = TileMove.parse(m)
+        val handler = onMoveTile
+        val error = when {
+            move == null -> "The PC sent an incomplete move"
+            handler == null -> "This phone isn't ready to move tiles"
+            else -> runCatching { handler(move) }.getOrElse { it.message ?: "Couldn't move the tile" }
+        }
+        send(buildJsonObject {
+            put("t", "set_tile_result"); put("op", "move"); put("ok", error == null)
             if (error != null) put("error", error)
         })
     }
@@ -383,4 +399,18 @@ class SocketLink(private val socket: Socket, override val transport: Transport) 
     override val supportsReadTimeout get() = true
     override fun setReadTimeout(ms: Int) { socket.soTimeout = ms }
     override fun close() = socket.close()
+}
+
+/** "move_tile" from the PC: {"from":{"page","index","id"},"to":{"page","index","id"}}. */
+data class TileMove(val fromPage: Int, val fromIndex: Int, val fromId: String?, val toPage: Int, val toIndex: Int, val toId: String?) {
+    companion object {
+        fun parse(m: JsonObject): TileMove? {
+            val f = m["from"] as? JsonObject ?: return null
+            val t = m["to"] as? JsonObject ?: return null
+            return TileMove(
+                Wire.str(f, "page")?.toIntOrNull() ?: return null, Wire.str(f, "index")?.toIntOrNull() ?: return null, Wire.str(f, "id"),
+                Wire.str(t, "page")?.toIntOrNull() ?: return null, Wire.str(t, "index")?.toIntOrNull() ?: return null, Wire.str(t, "id"),
+            )
+        }
+    }
 }

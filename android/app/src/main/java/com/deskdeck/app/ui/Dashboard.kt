@@ -66,6 +66,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.border
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
@@ -116,6 +123,7 @@ const val FIRST_TILE_PAGE = 2
 fun DeskDeckRoot(
     layouts: LayoutRepository, connection: ConnectionManager, display: DisplaySettingsRepository, requestLocalNetwork: () -> Unit,
     clipboard: ClipboardHooks? = null, startPage: Int = HOME_PAGE, startEditing: Boolean = false,
+    drag: TileDragState = remember { TileDragState() },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -139,6 +147,27 @@ fun DeskDeckRoot(
     val artBytes by connection.art.collectAsState()
     val art = rememberArt(artBytes)
     val pager = rememberPagerState(initialPage = startPage) { layout.pageCount + FIRST_TILE_PAGE }
+    drag.edgeZone = with(LocalDensity.current) { 44.dp.toPx() }
+    drag.visiblePage = { pager.currentPage - FIRST_TILE_PAGE }
+    drag.onDrop = { from, to ->
+        layouts.update { it.swap(from.page, from.index, to.page, to.index) }
+        if (from.page != to.page) {
+            val name = layouts.layout.value.pages.getOrNull(to.page)?.name?.ifBlank { null } ?: "page ${to.page + 1}"
+            feedback = Feedback(System.nanoTime(), Outcome.Info("Moved to $name"), null, null)
+        }
+    }
+    // Holding a tile at the left or right edge turns to the previous or next tile page (never to Home or PC stats).
+    LaunchedEffect(drag.edge, drag.active) {
+        if (!drag.active || drag.edge == 0) return@LaunchedEffect
+        delay(550)
+        while (drag.active) {
+            val next = pager.currentPage + drag.edge
+            if (next < FIRST_TILE_PAGE || next >= FIRST_TILE_PAGE + layouts.layout.value.pageCount) break
+            pager.animateScrollToPage(next)
+            drag.refreshTarget()
+            delay(950)
+        }
+    }
     val onHome = pager.currentPage == HOME_PAGE
     val onTiles = pager.currentPage >= FIRST_TILE_PAGE
     val currentPage = (pager.currentPage - FIRST_TILE_PAGE).coerceIn(0, layout.pageCount - 1)
@@ -177,7 +206,7 @@ fun DeskDeckRoot(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned { drag.host = it }) {
         GlassBackground(LocalGlassQuality.current, settings.motion)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
             val landscape = maxWidth > maxHeight
@@ -205,9 +234,15 @@ fun DeskDeckRoot(
                     )
                 }
                 HorizontalPager(
-                    pager, Modifier.weight(1f).fillMaxWidth().testTag("pager"), pageSpacing = 16.dp,
+                    pager,
+                    Modifier.weight(1f).fillMaxWidth().testTag("pager").onGloballyPositioned { c ->
+                        drag.host?.let { h -> if (h.isAttached && c.isAttached) drag.area = h.localBoundingBoxOf(c) }
+                    },
+                    pageSpacing = 16.dp,
                     key = { when (it) { STATS_PAGE -> "stats"; HOME_PAGE -> "home"; else -> layout.pages.getOrNull(it - FIRST_TILE_PAGE)?.id ?: it } },
-                    beyondViewportPageCount = 0,
+                    // While a tile is dragged every page stays ready, so the tile can travel across pages.
+                    beyondViewportPageCount = if (drag.active) layout.pageCount + FIRST_TILE_PAGE else 0,
+                    userScrollEnabled = !drag.active,
                 ) { p ->
                     if (p == STATS_PAGE) {
                         StatsPage(stats, pcAvailable, (status as? PcStatus.Connected)?.pcName, Modifier.fillMaxSize())
@@ -245,13 +280,20 @@ fun DeskDeckRoot(
                         }
                     } else {
                         val page = layout.pages.getOrNull(p - FIRST_TILE_PAGE) ?: return@HorizontalPager
-                        TileGrid(p - FIRST_TILE_PAGE, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize(), live = live)
+                        TileGrid(p - FIRST_TILE_PAGE, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize(), live = live, drag = drag)
                     }
                 }
                 PageIndicator(layout, pager.currentPage, onSelect = { scope.launch { pager.animateScrollToPage(it) } })
             }
         }
         FeedbackBar(feedback, onDone = { if (feedback?.id == it) feedback = null }, Modifier.align(Alignment.BottomCenter))
+        if (drag.active && drag.edge != 0) {
+            val next = pager.currentPage + drag.edge
+            if (next >= FIRST_TILE_PAGE && next < FIRST_TILE_PAGE + layout.pageCount) EdgeHint(drag)
+        }
+        DraggedTile(drag) { t ->
+            TileView(t, drag.source?.index ?: 0, pcAvailable, editMode = true, flash = Flash.None, flashId = 0L, motion = false, onClick = {}, modifier = Modifier.fillMaxSize())
+        }
     }
 
     if (editingPage in layout.pages.indices && editingIndex in layout.page(editingPage).tiles.indices) {
@@ -344,6 +386,10 @@ private fun EditTools(layout: DeckLayout, page: Int, onGrid: () -> Unit, onAddPa
         PillButton(Icons.Rounded.DriveFileRenameOutline, "Rename", onRename, Modifier.testTag("rename-page"))
         if (layout.pageCount > 1) PillButton(Icons.Rounded.DeleteOutline, "Delete page", onDelete, Modifier.testTag("delete-page"))
         PillButton(Icons.Rounded.RestartAlt, "Starter tiles", onReset)
+        Text(
+            "Hold and drag a tile to move it",
+            color = Palette.textDim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.align(Alignment.CenterVertically).padding(start = 4.dp),
+        )
     }
 }
 
@@ -477,7 +523,7 @@ fun statusLine(s: PcStatus): Pair<Color, String> = when (s) {
 }
 
 @Composable
-private fun TileGrid(page: Int, tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, motion: Boolean, onTap: (Int, Int, Tile) -> Unit, modifier: Modifier, live: com.deskdeck.app.net.PcLive? = null) {
+private fun TileGrid(page: Int, tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, motion: Boolean, onTap: (Int, Int, Tile) -> Unit, modifier: Modifier, live: com.deskdeck.app.net.PcLive? = null, drag: TileDragState? = null) {
     val rows = tiles.chunked(columns)
     val gap = if (rows.size >= 4 || columns >= 4) 8.dp else 12.dp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -494,8 +540,17 @@ private fun TileGrid(page: Int, tiles: List<Tile>, columns: Int, pcAvailable: Bo
                     val lastTap = if (mine) when (feedback!!.outcome) { is Outcome.Done -> true; is Outcome.Failed -> false; is Outcome.Info -> null } else null
                     val state = com.deskdeck.app.model.TileStates.of(tile.action, live, pcAvailable, lastTap)
                     key(tile.id) {
+                        val slot = Slot(page, index)
+                        val lifted = drag?.source == slot
+                        val target = drag?.active == true && !lifted && drag.target == slot
+                        val m = Modifier.weight(1f).fillMaxHeight()
+                            .then(if (drag != null) Modifier.draggableTile(drag, slot, tile, enabled = editMode) else Modifier)
+                            // The lifted tile leaves a faint outline; the spot it would land on lights up.
+                            .graphicsLayer { alpha = if (lifted) 0.25f else 1f }
+                            .then(if (target) Modifier.border(2.dp, Palette.yellow, RoundedCornerShape(22.dp)) else Modifier)
+                            .then(if (target) Modifier.testTag("drop-target") else Modifier)
                         TileView(tile, index, pcAvailable, editMode, flash, if (mine) feedback!!.id else 0L, motion,
-                            onClick = { onTap(page, index, tile) }, modifier = Modifier.weight(1f).fillMaxHeight(), state = state)
+                            onClick = { onTap(page, index, tile) }, modifier = m, state = state)
                     }
                 }
                 // Keep cells the same width on a short last row.
@@ -547,5 +602,24 @@ private fun StatusDot(color: Color, busy: Boolean, live: Boolean) {
             drawCircle(color.copy(alpha = (1f - p) * if (busy) 0.6f else 0.35f), ring, c)
         }
         drawCircle(color, r * 0.42f, c)
+    }
+}
+
+/** Shows which way the page will turn while a dragged tile rests at the edge. */
+@Composable
+private fun EdgeHint(drag: TileDragState) {
+    val density = LocalDensity.current
+    val a = drag.area
+    val w = 56.dp
+    val wPx = with(density) { w.toPx() }
+    val left = drag.edge < 0
+    Box(
+        Modifier
+            .graphicsLayer { translationX = if (left) a.left else a.right - wPx; translationY = a.top }
+            .size(w, with(density) { a.height.toDp() })
+            .background(Brush.horizontalGradient(if (left) listOf(Palette.yellow.copy(alpha = 0.28f), Color.Transparent) else listOf(Color.Transparent, Palette.yellow.copy(alpha = 0.28f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(if (left) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight, contentDescription = null, tint = Palette.yellow, modifier = Modifier.size(32.dp))
     }
 }

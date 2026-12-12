@@ -116,6 +116,13 @@ input[type=range]:disabled{opacity:.4}
 .tile .sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile.empty{--c:#6b6b6b;border-style:dashed;background:transparent;color:var(--muted)}
 .tile.empty .ti{background:rgba(255,255,255,.05)}
+.tiles .tile:not(.empty){touch-action:none}
+.tile.lifted{opacity:.28}
+.tile.drop-on{border-color:var(--accent);border-style:solid;box-shadow:inset 0 0 0 1px var(--accent);transform:none}
+.tile.ghost{position:fixed;left:0;top:0;margin:0;pointer-events:none;z-index:60;border-color:var(--accent);background:linear-gradient(160deg,rgba(40,36,18,.96),rgba(18,18,18,.96));box-shadow:0 18px 44px rgba(0,0,0,.6);transition:none}
+.seg button.drop-on{background:color-mix(in srgb,var(--accent) 24%,transparent);color:var(--text)}
+body.tdrag,body.tdrag *{cursor:grabbing!important;user-select:none}
+body.tdrag .tile:hover{transform:none}
 .where{position:absolute;top:12px;right:12px;font-size:10.5px;letter-spacing:.6px;color:var(--muted);font-weight:600}
 .notice{margin-top:14px;font-size:13px;min-height:20px}
 .drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:220px;border-radius:var(--r);border:1.5px dashed rgba(250,204,21,.35);background:rgba(250,204,21,.03);text-align:center;padding:24px;transition:background .15s,border-color .15s}
@@ -222,6 +229,7 @@ function shownLevel(key, pcValue){
 function onMsg(m){
   if (m.type === "state"){ S = m.state; if (m.page) page = m.page; if (holding) { deferred = true; return; } render(); }
   else if (m.type === "page"){ page = m.page; render(); }
+  else if (m.type === "editResult" && m.op === "move"){ moveAnswered(m.ok, m.error); }
   else if (m.type === "editResult"){ notice = {ok:m.ok, text: m.ok ? "Saved on the phone." : "The phone refused it: " + (m.error || "unknown reason")}; if (m.ok) closeModal(); else if (editor) { editor.err = m.error || "Refused"; renderModal(); } render(); }
 }
 
@@ -405,7 +413,7 @@ function Shortcuts(){
   if (selPage >= pages.length) selPage = 0;
   const tiles = (pages[selPage] || {tiles:[]}).tiles;
   const where = t => !t.action ? "" : t.action.type.startsWith("pc_") ? "PC" : "PHONE";
-  return head("Shortcuts", "Click a tile to change it. Changes appear on the phone straight away.") + `
+  return head("Shortcuts", "Click a tile to change it. Drag a tile onto another tile to swap them, or onto a page name to move it to that page. Changes appear on the phone straight away.") + `
   <div class="toolbar">
     ${phones.length > 1 ? `<div class="select"><select id="phoneSel">${phones.map(p => `<option value="${esc(p.deviceId)}" ${p.deviceId===selPhone?"selected":""}>${esc(p.name)}</option>`).join("")}</select>${icon("chev")}</div>` : `<span class="pill">${icon("phone")}${esc(phones[0].name)}</span>`}
     ${pages.length > 1 ? `<div class="seg">${pages.map((p,i) => `<button data-pg="${i}" class="${i===selPage?"on":""}">${esc(p.name || "Page " + (i+1))}</button>`).join("")}</div>` : ""}
@@ -433,8 +441,102 @@ function summary(a){
 bind.shortcuts = () => {
   const ps = document.getElementById("phoneSel"); if (ps) ps.onchange = () => { selPhone = ps.value; selPage = 0; render(); };
   document.querySelectorAll("[data-pg]").forEach(b => b.onclick = () => { selPage = +b.dataset.pg; render(); });
-  document.querySelectorAll(".tile").forEach(b => b.onclick = () => openEditor(+b.dataset.i));
+  document.querySelectorAll(".tiles .tile").forEach(b => {
+    b.onclick = () => { if (Date.now() - dragEnded < 350) return; openEditor(+b.dataset.i); };
+    if (!b.classList.contains("empty")) b.onpointerdown = e => armDrag(e, b);
+  });
+  if (tdrag && tdrag.ghost) markLifted();
 };
+
+// ---------- moving tiles ----------
+// Press a tile and drag it: drop it on another tile to swap the two, or on an empty spot to move it there.
+// Hovering a page name while dragging opens that page; dropping on a page name puts the tile in that page's
+// first empty spot. The phone does the move and sends back its new layout, so the window only shows what the
+// phone really has. The phone refuses a move if its tiles changed since this window last heard from it.
+let tdrag = null, dragEnded = 0, pendingMove = null;
+const tileAt = (pg, i) => { const L = S && S.layouts && S.layouts[selPhone]; return L && L.pages[pg] ? L.pages[pg].tiles[i] : null; };
+function armDrag(e, el){
+  if (e.button !== 0 || tdrag) return;
+  const i = +el.dataset.i, t = tileAt(selPage, i);
+  if (!t) return;
+  tdrag = {x0:e.clientX, y0:e.clientY, el, phone:selPhone, from:{page:selPage, index:i, id:t.id}, ghost:null, tab:-1, tabTimer:0};
+}
+function beginDrag(){
+  const d = tdrag, r = d.el.getBoundingClientRect(), g = d.el.cloneNode(true);
+  g.classList.add("ghost"); g.removeAttribute("data-i");
+  g.style.width = r.width + "px"; g.style.height = r.height + "px";
+  d.dx = d.x0 - r.left; d.dy = d.y0 - r.top; d.ghost = g;
+  document.body.appendChild(g); document.body.classList.add("tdrag");
+  holding = true; markLifted();
+}
+function markLifted(){
+  document.querySelectorAll(".tile.lifted").forEach(x => x.classList.remove("lifted"));
+  if (tdrag.phone !== selPhone || tdrag.from.page !== selPage) return;
+  const el = document.querySelector(`.tiles .tile[data-i="${tdrag.from.index}"]`); if (el) el.classList.add("lifted");
+}
+function dropTarget(x, y){
+  const hit = document.elementFromPoint(x, y);
+  const tile = hit && hit.closest(".tiles .tile"), tab = hit && hit.closest(".seg [data-pg]");
+  if (tile) return {tile, index:+tile.dataset.i};
+  if (tab) return {tab, page:+tab.dataset.pg};
+  return null;
+}
+function dragTo(e){
+  const d = tdrag;
+  d.ghost.style.transform = `translate(${e.clientX - d.dx}px,${e.clientY - d.dy}px) scale(1.04)`;
+  const t = dropTarget(e.clientX, e.clientY);
+  document.querySelectorAll(".drop-on").forEach(x => x.classList.remove("drop-on"));
+  const self = t && t.tile && selPage === d.from.page && t.index === d.from.index;
+  if (t && !self) (t.tile || t.tab).classList.add("drop-on");
+  const pg = t && t.tab ? t.page : -1;
+  if (pg !== d.tab){
+    clearTimeout(d.tabTimer); d.tab = pg;
+    if (pg >= 0 && pg !== selPage) d.tabTimer = setTimeout(() => { if (tdrag === d && d.tab === pg){ selPage = pg; render(); const t2 = dropTarget(e.clientX, e.clientY); if (t2 && t2.tab) t2.tab.classList.add("drop-on"); } }, 550);
+  }
+}
+function endDrag(e){
+  const d = tdrag; tdrag = null;
+  clearTimeout(d.tabTimer);
+  document.querySelectorAll(".drop-on,.lifted").forEach(x => x.classList.remove("drop-on", "lifted"));
+  if (!d.ghost) return;                         // only a click
+  d.ghost.remove(); document.body.classList.remove("tdrag"); dragEnded = Date.now();
+  holding = false; if (deferred) { deferred = false; setTimeout(render, 0); }
+  if (!e || d.phone !== selPhone) return;
+  const L = S.layouts && S.layouts[d.phone]; if (!L) return;
+  const t = dropTarget(e.clientX, e.clientY); if (!t) return;
+  let to;
+  if (t.tile) to = {page:selPage, index:t.index};
+  else {
+    if (t.page === d.from.page) return;
+    const tiles = L.pages[t.page].tiles, j = tiles.findIndex(x => !x.action);
+    const name = L.pages[t.page].name || "Page " + (t.page + 1);
+    if (j < 0) { notice = {ok:false, text:`${name} is full. Open it and drop the shortcut on a tile there to swap the two.`}; render(); return; }
+    to = {page:t.page, index:j};
+  }
+  if (to.page === d.from.page && to.index === d.from.index) return;
+  const target = L.pages[to.page] && L.pages[to.page].tiles[to.index]; if (!target) return;
+  to.id = target.id;
+  send({cmd:"moveTile", deviceId:d.phone, from:d.from, to});
+  clearTimeout(pendingMove);
+  notice = {ok:true, text:"Moving it on the phone…"};
+  pendingMove = setTimeout(() => { pendingMove = null; notice = {ok:false, text:"The phone didn't answer. Moving shortcuts from the PC needs DeskDeck 1.9 or newer on the phone."}; render(); }, 6000);
+  render();
+}
+function moveAnswered(ok, error){
+  clearTimeout(pendingMove); pendingMove = null;
+  notice = {ok, text: ok ? "Moved on the phone." : "The phone didn't move it: " + (error || "unknown reason")};
+  if (holding) { deferred = true; return; }
+  render();
+}
+document.addEventListener("pointermove", e => {
+  if (!tdrag) return;
+  if (!tdrag.ghost){ if (Math.hypot(e.clientX - tdrag.x0, e.clientY - tdrag.y0) < 6) return; beginDrag(); }
+  dragTo(e);
+});
+document.addEventListener("pointerup", e => { if (tdrag) endDrag(e); });
+document.addEventListener("pointercancel", () => { if (tdrag) endDrag(null); });
+document.addEventListener("keydown", e => { if (tdrag && e.key === "Escape") endDrag(null); });
+window.addEventListener("blur", () => { if (tdrag) endDrag(null); });
 
 // ---------- tile editor ----------
 const KINDS = [["", "Nothing"],["pc_hotkey","Keyboard shortcut"],["pc_url","Website"],["pc_launch","PC app"],["pc_media","Media key"],["pc_mic","Mic mute"],["phone_link","Phone link"]];

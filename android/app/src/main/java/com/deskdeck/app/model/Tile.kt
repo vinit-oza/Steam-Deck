@@ -168,6 +168,40 @@ data class DeckLayout(
         }
     })
 
+    /**
+     * Drag and drop: swaps the tile at ([fromPage], [fromIndex]) with the one at ([toPage], [toIndex]), on the same
+     * page or across pages. Dropping on an empty spot simply moves the tile there. Out-of-range positions change nothing.
+     */
+    fun swap(fromPage: Int, fromIndex: Int, toPage: Int, toIndex: Int): DeckLayout {
+        val a = pages.getOrNull(fromPage)?.tiles?.getOrNull(fromIndex) ?: return this
+        val b = pages.getOrNull(toPage)?.tiles?.getOrNull(toIndex) ?: return this
+        if (fromPage == toPage && fromIndex == toIndex) return this
+        return copy(pages = pages.mapIndexed { p, pg ->
+            if (p != fromPage && p != toPage) pg
+            else pg.copy(tiles = pg.tiles.mapIndexed { i, t ->
+                when {
+                    p == fromPage && i == fromIndex -> b
+                    p == toPage && i == toIndex -> a
+                    else -> t
+                }
+            })
+        })
+    }
+
+    /**
+     * A move asked for by the PC. The tile ids say what the PC's window showed, so a move based on an out-of-date
+     * view (the phone changed in the meantime) is refused instead of moving the wrong tile.
+     */
+    fun moveFromPc(fromPage: Int, fromIndex: Int, fromId: String?, toPage: Int, toIndex: Int, toId: String?): Result<DeckLayout> {
+        val a = pages.getOrNull(fromPage)?.tiles?.getOrNull(fromIndex)
+            ?: return Result.failure(IllegalArgumentException("That tile no longer exists"))
+        val b = pages.getOrNull(toPage)?.tiles?.getOrNull(toIndex)
+            ?: return Result.failure(IllegalArgumentException("That spot no longer exists"))
+        if ((fromId != null && a.id != fromId) || (toId != null && b.id != toId))
+            return Result.failure(IllegalStateException("The tiles changed on the phone. Try again."))
+        return Result.success(swap(fromPage, fromIndex, toPage, toIndex))
+    }
+
     fun canAddPage() = pages.size < MAX_PAGES
 
     fun addPage(name: String): DeckLayout {

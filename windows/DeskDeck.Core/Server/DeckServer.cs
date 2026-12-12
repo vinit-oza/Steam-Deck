@@ -99,7 +99,7 @@ public sealed class DeckServer : IAsyncDisposable
     /// <summary>A connected phone sent its tile layout (deviceId).</summary>
     public event Action<string>? LayoutChanged;
     /// <summary>Reply to an edit sent from the PC: (deviceId, ok, error).</summary>
-    public event Action<string, bool, string?>? EditResult;
+    public event Action<string, bool, string?, string?>? EditResult;
     /// <summary>A phone with clipboard sync on sent its clipboard text: (deviceId, deviceName, text).</summary>
     public event Action<string, string, string>? ClipboardReceived;
     /// <summary>File transfer progress, both directions.</summary>
@@ -157,6 +157,22 @@ public sealed class DeckServer : IAsyncDisposable
     {
         if (!_conns.TryGetValue(deviceId, out var c)) return false;
         await SendAsync(c, new JsonObject { ["t"] = "set_tile", ["page"] = page, ["index"] = index, ["tile"] = tile.DeepClone() }).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Asks a connected phone to swap two tiles (drag and drop in the window). The ids are what the window showed;
+    /// the phone refuses the move if its tiles changed in the meantime. It answers like a tile edit.
+    /// </summary>
+    public async Task<bool> SendTileMoveAsync(string deviceId, int fromPage, int fromIndex, string? fromId, int toPage, int toIndex, string? toId)
+    {
+        if (!_conns.TryGetValue(deviceId, out var c)) return false;
+        await SendAsync(c, new JsonObject
+        {
+            ["t"] = "move_tile",
+            ["from"] = new JsonObject { ["page"] = fromPage, ["index"] = fromIndex, ["id"] = fromId },
+            ["to"] = new JsonObject { ["page"] = toPage, ["index"] = toIndex, ["id"] = toId },
+        }).ConfigureAwait(false);
         return true;
     }
 
@@ -567,7 +583,7 @@ public sealed class DeckServer : IAsyncDisposable
                     break;
                 case "set_tile_result":
                     var ok = (m["ok"] as JsonValue)?.TryGetValue<bool>(out var b) == true && b;
-                    EditResult?.Invoke(c.DeviceId, ok, Msg.OptStr(m, "error"));
+                    EditResult?.Invoke(c.DeviceId, ok, Msg.OptStr(m, "error"), Msg.OptStr(m, "op"));
                     break;
                 case "stats_sub":
                     c.StatsOn = Bool(m, "on") && _stats != null;

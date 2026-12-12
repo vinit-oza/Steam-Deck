@@ -144,6 +144,7 @@ internal sealed class MainForm : Form
                 break;
             case "setStartup": SetStartup(B("value")); Schedule(); break;
             case "saveTile": SaveTile(m); break;
+            case "moveTile": MoveTile(m); break;
             case "dropFiles": OfferFiles(S("deviceId"), dropped); break;
             case "chooseFiles":
                 using (var dlg = new OpenFileDialog { Multiselect = true, Title = "Choose files to send to your phone" })
@@ -215,6 +216,21 @@ internal sealed class MainForm : Form
         _ = _ctx.Server.SendTileEditAsync(deviceId, page, index, tile);
     }
 
+    /// <summary>Asks the phone to swap two of its tiles (dragged in this window). The phone checks and answers.</summary>
+    private async void MoveTile(JsonObject m)
+    {
+        var deviceId = (m["deviceId"] as JsonValue)?.GetValue<string>() ?? "";
+        if (m["from"] is not JsonObject from || m["to"] is not JsonObject to || _ctx.Server == null) return;
+        static int Num(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : -1;
+        static string? Id(JsonObject o) => o["id"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        int fp = Num(from, "page"), fi = Num(from, "index"), tp = Num(to, "page"), ti = Num(to, "index");
+        if (fp < 0 || fi < 0 || tp < 0 || ti < 0) return;
+        bool sent;
+        try { sent = await _ctx.Server.SendTileMoveAsync(deviceId, fp, fi, Id(from), tp, ti, Id(to)); }
+        catch { sent = false; }
+        if (!sent) ShowEditResult(false, "That phone isn't connected right now.", "move");
+    }
+
     public void AddApp()
     {
         using var dlg = new OpenFileDialog { Filter = "Programs and shortcuts (*.exe;*.lnk)|*.exe;*.lnk", Title = "Choose an app your phone may launch", DereferenceLinks = false };
@@ -237,10 +253,10 @@ internal sealed class MainForm : Form
     public void RefreshAll() => Schedule();
     public void RefreshShortcuts() => Schedule();
 
-    public void ShowEditResult(bool ok, string? error)
+    public void ShowEditResult(bool ok, string? error, string? op = null)
     {
         if (!_ready || IsDisposed) return;
-        _web.CoreWebView2?.PostWebMessageAsJson(new JsonObject { ["type"] = "editResult", ["ok"] = ok, ["error"] = error }.ToJsonString());
+        _web.CoreWebView2?.PostWebMessageAsJson(new JsonObject { ["type"] = "editResult", ["ok"] = ok, ["error"] = error, ["op"] = op }.ToJsonString());
     }
 
     public void SelectTab(int i)
