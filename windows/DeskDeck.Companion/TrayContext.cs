@@ -15,6 +15,8 @@ internal sealed class TrayContext : ApplicationContext
     public DeckServer? Server { get; private set; }
     public AdbBridge? Usb { get; private set; }
     public BluetoothBridge? Bluetooth { get; private set; }
+    public MediaController? Media { get; private set; }
+    public PcStatusSource? Status { get; private set; }
     public NotifyIcon Tray => _tray;
     public string? ServerError { get; private set; }
     public ActivityLog Log { get; } = new();
@@ -47,7 +49,11 @@ internal sealed class TrayContext : ApplicationContext
 
         try
         {
-            Server = new DeckServer(Store, new WindowsExecutor(Store), Pairing, Log.Add);
+            Media = new MediaController();
+            _ = Media.StartAsync();
+            Status = new PcStatusSource(Media);
+            Status.Changed += () => Post(() => _form?.RefreshAll());
+            Server = new DeckServer(Store, new WindowsExecutor(Store, Media, Status), Pairing, Log.Add, status: Status);
             Server.ConnectionsChanged += () => Post(UpdateStatus);
             Server.DevicePaired += (_, name) => Post(() =>
             {
@@ -113,6 +119,8 @@ internal sealed class TrayContext : ApplicationContext
         _tray.Dispose();
         Usb?.Dispose();
         Bluetooth?.Dispose();
+        Status?.Dispose();
+        Media?.Dispose();
         Server?.DisposeAsync().AsTask().Wait(2000);
         base.ExitThreadCore();
     }

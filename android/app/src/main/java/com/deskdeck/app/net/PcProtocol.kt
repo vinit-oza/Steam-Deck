@@ -212,6 +212,12 @@ class PcSession internal constructor(
     private val sendLock = Any()
     private val _apps = MutableStateFlow(initialApps)
     val apps: StateFlow<List<PcApp>> = _apps
+    private val _live = MutableStateFlow<PcLive?>(null)
+    /** Media, volume and brightness, as last reported by the PC. */
+    val live: StateFlow<PcLive?> = _live
+    private val _art = MutableStateFlow<Pair<String, ByteArray>?>(null)
+    /** Album art (id, JPEG bytes) for the current track. */
+    val art: StateFlow<Pair<String, ByteArray>?> = _art
     private val pending = ConcurrentHashMap<String, CompletableDeferred<CommandResult>>()
     private val unpairAck = CompletableDeferred<Unit>()
     @Volatile private var closedReason: String? = null
@@ -244,6 +250,12 @@ class PcSession internal constructor(
                     }
                     "apps" -> _apps.value = Wire.apps(m)
                     "set_tile" -> handleSetTile(m)
+                    "status" -> _live.value = PcLive.parse(m, System.currentTimeMillis())
+                    "art" -> {
+                        val id = Wire.str(m, "id")
+                        val jpeg = runCatching { Wire.b64(m, "jpeg") }.getOrNull()
+                        if (id != null && jpeg != null && jpeg.size < 60_000) _art.value = id to jpeg
+                    }
                     "unpaired" -> { unpairAck.complete(Unit); return "Unpaired" }
                     else -> Unit // pong and future message types
                 }

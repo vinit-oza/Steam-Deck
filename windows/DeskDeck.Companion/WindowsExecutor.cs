@@ -12,12 +12,16 @@ namespace DeskDeck.Companion;
 /// is active, through SendInput, so Windows' own rules (UIPI, secure desktop, lock screen) still apply.
 /// Results describe what Windows accepted, not what the target app did.
 /// </summary>
-internal sealed class WindowsExecutor(IDeckStore store) : IActionExecutor
+internal sealed class WindowsExecutor(IDeckStore store, MediaController? media = null, PcStatusSource? status = null) : IActionExecutor
 {
     public ActionResult Execute(DeckAction action) => action switch
     {
         HotkeyAction h => SendCombo(h.Combo),
-        MediaAction m => SendMedia(m.Key),
+        // Prefer the media session (reaches YouTube in a background browser tab); fall back to media keys.
+        MediaAction m => media?.Run(m.Key) ?? SendMedia(m.Key),
+        SeekAction k => media?.Seek(k.Seconds) ?? ActionResult.Failed("Nothing is playing on the PC."),
+        VolumeSetAction v => SetVolume(v.Level),
+        BrightnessSetAction b => SetBrightness(b.Percent),
         LaunchAction l => Launch(l.AppId),
         OpenUrlAction u => OpenUrl(u.Url),
         MicToggleAction => ToggleMic(),
@@ -54,6 +58,22 @@ internal sealed class WindowsExecutor(IDeckStore store) : IActionExecutor
         var err = Native.Send([Native.Key(vk, true, false), Native.Key(vk, true, true)]);
         if (err != null) return ActionResult.Failed($"Windows didn't accept the media key ({err}).");
         return ActionResult.Sent($"Sent media key {key} to Windows.");
+    }
+
+    private ActionResult SetVolume(float level)
+    {
+        var err = AudioController.SetLevel(level);
+        status?.Kick();
+        return err == null ? ActionResult.Sent($"PC volume set to {Math.Round(level * 100)}%.") : ActionResult.Failed(err);
+    }
+
+    private ActionResult SetBrightness(int percent)
+    {
+        var n = BrightnessController.Set(percent);
+        status?.BrightnessChangedByUs();
+        return n > 0
+            ? ActionResult.Sent($"Brightness set to {percent}% on {n} display{(n > 1 ? "s" : "")}.")
+            : ActionResult.Failed("No display on this PC lets Windows change its brightness. External monitors need DDC/CI turned on in their own menu.");
     }
 
     private static ActionResult OpenUrl(Uri url)

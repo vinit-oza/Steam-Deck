@@ -29,7 +29,7 @@ import java.io.File
 
 /** UI tests on Robolectric (a simulated Android runtime), run once for API 26 and once for API 37. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26, 37], qualifiers = "w411dp-h891dp-xxhdpi")
+@Config(sdk = [26, 37], qualifiers = "w891dp-h411dp-land-xxhdpi")
 class DashboardTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
@@ -38,6 +38,12 @@ class DashboardTest {
     @Before fun resetLayout() {
         app.layouts.resetToDefaults()
         app.layouts.awaitWrites()
+    }
+
+    /** Page 1 is Home (clock + media); the tiles start on the next page. */
+    private fun goToTiles() {
+        compose.onNodeWithTag("page-dot-1").performClick()
+        compose.waitForIdle()
     }
 
     private fun installSettingsApp() {
@@ -49,6 +55,8 @@ class DashboardTest {
 
     @Test fun showsClockSixTilesAndPcStatus() {
         compose.onNodeWithTag("clock-time").assertIsDisplayed()
+        compose.onNodeWithTag("media-card").assertIsDisplayed()
+        goToTiles()
         (0 until 6).forEach { compose.onNodeWithTag("tile-$it").assertIsDisplayed() }
         compose.onNodeWithTag("pc-status").assertTextContains("not paired", substring = true)
     }
@@ -65,6 +73,7 @@ class DashboardTest {
     }
 
     @Test fun phoneTileOpensInstalledAppWithoutPc() {
+        goToTiles()
         installSettingsApp()
         compose.onNodeWithTag("tile-0").performClick()
         val started = shadowOf(app).nextStartedActivity
@@ -74,17 +83,20 @@ class DashboardTest {
     }
 
     @Test fun missingPhoneAppShowsClearError() {
+        goToTiles()
         // Settings is not installed in this simulated phone.
         compose.onNodeWithTag("tile-0").performClick()
         compose.onNodeWithTag("feedback").assertTextContains("isn't installed", substring = true)
     }
 
     @Test fun pcTileWhileUnpairedIsNotSent() {
+        goToTiles()
         compose.onNodeWithTag("tile-3").performClick()
         compose.onNodeWithTag("feedback").assertTextContains("Nothing was sent", substring = true)
     }
 
     @Test fun editTileToCustomHotkeyAndItSurvivesRestart() {
+        goToTiles()
         compose.onNodeWithTag("edit-toggle").performClick()
         compose.onNodeWithTag("tile-5").performClick()
         compose.onNodeWithTag("kind-PC_HOTKEY").performClick()
@@ -113,6 +125,7 @@ class DashboardTest {
     }
 
     @Test fun clearAndReorderTiles() {
+        goToTiles()
         compose.onNodeWithTag("edit-toggle").performClick()
         compose.onNodeWithTag("tile-0").performClick()
         compose.onNodeWithText("Move later").performClick()
@@ -124,6 +137,7 @@ class DashboardTest {
     }
 
     @Test fun gridSizeAndPagesFromEditMode() {
+        goToTiles()
         compose.onNodeWithTag("edit-toggle").performClick()
         compose.onNodeWithTag("edit-grid").performClick()
         compose.onNodeWithTag("grid-3x4").performClick()
@@ -138,6 +152,7 @@ class DashboardTest {
     }
 
     @Test fun tappingAnEmptyTileOpensTheEditor() {
+        goToTiles()
         app.layouts.update { it.replace(0, 2, com.deskdeck.app.model.Tile("empty")) }
         compose.onNodeWithTag("tile-2").performClick()
         compose.onNodeWithTag("editor-save").assertIsDisplayed()

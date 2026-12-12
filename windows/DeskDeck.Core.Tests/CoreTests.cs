@@ -259,3 +259,49 @@ public class UrlRulesTests
         Assert.Throws<ProtocolException>(() => ActionParser.Parse(new JsonObject { ["kind"] = "open_url", ["url"] = "file:///c:/x" }));
     }
 }
+
+public class LiveStatusTests
+{
+    [Fact]
+    public void ParsesVolumeBrightnessAndSeekWithinLimits()
+    {
+        Assert.Equal(new VolumeSetAction(0.5f), ActionParser.Parse(new JsonObject { ["kind"] = "volume", ["level"] = 0.5 }));
+        Assert.Equal(new BrightnessSetAction(70), ActionParser.Parse(new JsonObject { ["kind"] = "brightness", ["level"] = 70 }));
+        Assert.Equal(new SeekAction(30), ActionParser.Parse(new JsonObject { ["kind"] = "seek", ["position"] = 30 }));
+        Assert.Throws<ProtocolException>(() => ActionParser.Parse(new JsonObject { ["kind"] = "volume", ["level"] = 1.5 }));
+        Assert.Throws<ProtocolException>(() => ActionParser.Parse(new JsonObject { ["kind"] = "brightness", ["level"] = -1 }));
+        Assert.Throws<ProtocolException>(() => ActionParser.Parse(new JsonObject { ["kind"] = "volume" }));
+        Assert.Throws<ProtocolException>(() => ActionParser.Parse(new JsonObject { ["kind"] = "seek", ["position"] = "x" }));
+    }
+
+    [Fact]
+    public async Task ConnectedPhoneGetsStatusAndArtworkOnce()
+    {
+        var store = new JsonDeckStore(Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json"), new PlainProtector(), "PC");
+        var pairing = new PairingManager();
+        var status = new ManualStatusSource();
+        await using var server = new DeckServer(store, new RecordingExecutor(), pairing, null, System.Net.IPAddress.Loopback, 0, status);
+        server.Start();
+        string deviceId; byte[] psk;
+        using (var p = await TestClient.ConnectAsync(server.BoundPort))
+        {
+            var (id, key, _) = await p.PairAsync(pairing.Start());
+            deviceId = id!; psk = key!;
+        }
+        using var c = await TestClient.ConnectAsync(server.BoundPort);
+        await c.SessionAsync(deviceId, psk);
+        var first = await c.ReceiveAsync();
+        Assert.Equal("status", Msg.Str(first, "t"));
+        status.Set("media", new JsonObject { ["title"] = "Song", ["artId"] = "a1" }, new Artwork("a1", [1, 2, 3]));
+        var art = await c.ReceiveAsync();
+        Assert.Equal("art", Msg.Str(art, "t"));
+        Assert.Equal("a1", Msg.Str(art, "id"));
+        var st = await c.ReceiveAsync();
+        Assert.Equal("Song", st["media"]!["title"]!.GetValue<string>());
+        status.Set("volume", new JsonObject { ["level"] = 0.3 });
+        var st2 = await c.ReceiveAsync();
+        Assert.Equal("status", Msg.Str(st2, "t")); // no second art message for the same track
+        Assert.Equal(0.3, st2["volume"]!["level"]!.GetValue<double>(), 3);
+    }
+}
+

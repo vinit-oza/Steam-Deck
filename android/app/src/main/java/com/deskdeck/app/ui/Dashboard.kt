@@ -86,6 +86,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.key
 import com.deskdeck.app.net.ConnectionManager
 import com.deskdeck.app.net.PcStatus
+import com.deskdeck.app.net.PcControl
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -108,10 +109,23 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
     var pageDialog by remember { mutableStateOf<PageDialog?>(null) }
     var feedback by remember { mutableStateOf<Feedback?>(null) }
     val pcAvailable = status is PcStatus.Connected
-    val pager = rememberPagerState { layout.pageCount }
-    val currentPage = pager.currentPage.coerceIn(0, layout.pageCount - 1)
+    val live by connection.live.collectAsState()
+    val artBytes by connection.art.collectAsState()
+    val art = rememberArt(artBytes)
+    // Page 0 is Home (clock + media); tile pages follow.
+    val pager = rememberPagerState { layout.pageCount + 1 }
+    val onHome = pager.currentPage == 0
+    val currentPage = (pager.currentPage - 1).coerceIn(0, layout.pageCount - 1)
 
     fun show(outcome: Outcome, page: Int?, tile: Int?) { feedback = Feedback(System.nanoTime(), outcome, page, tile) }
+
+    fun control(c: PcControl, quiet: Boolean = false) {
+        scope.launch {
+            val r = connection.control(c)
+            if (!r.accepted && r.status != "duplicate") show(Outcome.Failed(r.detail.ifBlank { "The PC couldn't do that" }), null, null)
+            else if (!quiet && c is PcControl.Media && r.detail.isNotBlank() && r.detail.startsWith("Restarted")) show(Outcome.Info(r.detail), null, null)
+        }
+    }
 
     fun onTap(page: Int, index: Int, tile: Tile) {
         // Empty tiles open the editor straight away, so adding a shortcut is one tap.
@@ -139,49 +153,64 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(14.dp)) {
             val landscape = maxWidth > maxHeight
             val grid = layout.grid.forOrientation(landscape)
-            val topBar: @Composable () -> Unit = {
-                TopBar(status, editMode, onStatus = { showPc = true }, onEdit = { editMode = !editMode })
-            }
-            val deck: @Composable (Modifier) -> Unit = { m ->
-                Column(m) {
-                    AnimatedVisibility(editMode, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
-                        EditTools(
-                            layout = layout,
-                            page = currentPage,
-                            onGrid = { pageDialog = PageDialog.Grid },
-                            onAddPage = {
-                                layouts.update { it.addPage("Page ${it.pageCount + 1}") }
-                                scope.launch { delay(80); pager.animateScrollToPage(layouts.layout.value.pageCount - 1) }
-                            },
-                            onRename = { pageDialog = PageDialog.Rename(currentPage) },
-                            onDelete = { pageDialog = PageDialog.Delete(currentPage) },
-                            onReset = { confirmReset = true },
-                        )
-                    }
-                    HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("pager"), pageSpacing = 16.dp, key = { layout.pages.getOrNull(it)?.id ?: it }) { p ->
-                        val page = layout.pages.getOrNull(p) ?: return@HorizontalPager
-                        TileGrid(p, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize())
-                    }
-                    if (layout.pageCount > 1 || editMode) {
-                        PageIndicator(layout, currentPage, onSelect = { scope.launch { pager.animateScrollToPage(it) } })
+            Column(Modifier.fillMaxSize()) {
+                TopBar(status, editMode, showTime = !onHome || !landscape, onStatus = { showPc = true }, onEdit = { editMode = !editMode })
+                AnimatedVisibility(editMode && !onHome, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
+                    EditTools(
+                        layout = layout,
+                        page = currentPage,
+                        onGrid = { pageDialog = PageDialog.Grid },
+                        onAddPage = {
+                            layouts.update { it.addPage("Page ${it.pageCount + 1}") }
+                            scope.launch { delay(80); pager.animateScrollToPage(layouts.layout.value.pageCount) }
+                        },
+                        onRename = { pageDialog = PageDialog.Rename(currentPage) },
+                        onDelete = { pageDialog = PageDialog.Delete(currentPage) },
+                        onReset = { confirmReset = true },
+                    )
+                }
+                HorizontalPager(
+                    pager, Modifier.weight(1f).fillMaxWidth().testTag("pager"), pageSpacing = 16.dp,
+                    key = { if (it == 0) "home" else layout.pages.getOrNull(it - 1)?.id ?: it },
+                ) { p ->
+                    if (p == 0) {
+                        val pcName = (status as? PcStatus.Connected)?.pcName
+                        val media: @Composable (Modifier) -> Unit = { m ->
+                            MediaCard(live, art, pcName, pcAvailable, onMedia = { control(PcControl.Media(it)) }, onSeek = { control(PcControl.Seek(it), quiet = true) }, modifier = m)
+                        }
+                        val controls: @Composable (Modifier) -> Unit = { m ->
+                            PcControlsCard(
+                                live, pcAvailable,
+                                onVolume = { control(PcControl.Volume(it), quiet = true) },
+                                onBrightness = { control(PcControl.Brightness(it), quiet = true) },
+                                onMute = { control(PcControl.Media("mute"), quiet = true) },
+                                modifier = m,
+                            )
+                        }
+                        if (landscape) {
+                            Row(Modifier.fillMaxSize().testTag("home-page")) {
+                                ClockArea(settings, { showClockOptions = true }, Modifier.weight(0.40f).fillMaxHeight())
+                                Spacer(Modifier.width(16.dp))
+                                Column(Modifier.weight(0.60f).fillMaxHeight()) {
+                                    media(Modifier.weight(0.64f).fillMaxWidth())
+                                    Spacer(Modifier.height(10.dp))
+                                    controls(Modifier.weight(0.36f).fillMaxWidth())
+                                }
+                            }
+                        } else {
+                            Column(Modifier.fillMaxSize().testTag("home-page")) {
+                                ClockArea(settings, { showClockOptions = true }, Modifier.weight(0.40f).fillMaxWidth())
+                                media(Modifier.weight(0.36f).fillMaxWidth())
+                                Spacer(Modifier.height(10.dp))
+                                controls(Modifier.weight(0.24f).fillMaxWidth())
+                            }
+                        }
+                    } else {
+                        val page = layout.pages.getOrNull(p - 1) ?: return@HorizontalPager
+                        TileGrid(p - 1, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize())
                     }
                 }
-            }
-            if (landscape) {
-                Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.weight(0.44f).fillMaxHeight()) {
-                        topBar()
-                        ClockArea(settings, { showClockOptions = true }, Modifier.weight(1f).fillMaxWidth())
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    deck(Modifier.weight(0.56f).fillMaxHeight())
-                }
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    topBar()
-                    ClockArea(settings, { showClockOptions = true }, Modifier.weight(if (grid.rows >= 4) 0.34f else 0.42f).fillMaxWidth())
-                    deck(Modifier.weight(if (grid.rows >= 4) 0.66f else 0.58f).fillMaxWidth())
-                }
+                PageIndicator(layout, pager.currentPage, onSelect = { scope.launch { pager.animateScrollToPage(it) } })
             }
         }
         FeedbackBar(feedback, onDone = { if (feedback?.id == it) feedback = null }, Modifier.align(Alignment.BottomCenter))
@@ -259,15 +288,15 @@ private fun EditTools(layout: DeckLayout, page: Int, onGrid: () -> Unit, onAddPa
 @Composable
 private fun PageIndicator(layout: DeckLayout, current: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        val name = layout.page(current).name.ifBlank { "Page ${current + 1}" }
+        val name = if (current == 0) "Home" else layout.page(current - 1).name.ifBlank { "Page $current" }
         AnimatedContent(name, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "page-name") {
             Text(it, color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(end = 10.dp).testTag("page-name"))
         }
-        repeat(layout.pageCount) { i ->
+        repeat(layout.pageCount + 1) { i ->
             val w by animateDpAsState(if (i == current) 18.dp else 7.dp, spring(dampingRatio = 0.6f), label = "dot")
             Box(
                 Modifier.padding(horizontal = 3.dp).size(width = w, height = 7.dp).clip(RoundedCornerShape(50))
-                    .background(if (i == current) Palette.text else Palette.text.copy(alpha = 0.3f)).clickable { onSelect(i) },
+                    .background(if (i == current) Palette.text else Palette.text.copy(alpha = 0.3f)).clickable { onSelect(i) }.testTag("page-dot-$i"),
             )
         }
     }
@@ -308,9 +337,17 @@ private fun RenameDialog(current: String, onSave: (String) -> Unit, onClose: () 
 }
 
 @Composable
-private fun TopBar(status: PcStatus, editMode: Boolean, onStatus: () -> Unit, onEdit: () -> Unit) {
+private fun TopBar(status: PcStatus, editMode: Boolean, showTime: Boolean, onStatus: () -> Unit, onEdit: () -> Unit) {
     val quality = LocalGlassQuality.current
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (showTime) {
+            val c = rememberClockState()
+            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales.get(0)
+            Text(
+                c.now.format(java.time.format.DateTimeFormatter.ofPattern(if (c.is24) "HH:mm" else "h:mm a", locale)),
+                color = Palette.text, fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp, end = 14.dp).testTag("mini-clock"),
+            )
+        }
         val (dot, text) = statusLine(status)
         Row(
             Modifier.weight(1f, fill = false).glass(dot, RoundedCornerShape(50), quality, 0.5f).clickable(onClick = onStatus)

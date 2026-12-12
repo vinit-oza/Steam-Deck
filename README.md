@@ -1,4 +1,4 @@
-# DeskDeck (version 1.2: Part 1 + Part 2 step 1)
+# DeskDeck (version 1.3)
 
 Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
 page, up to 8 swipeable pages). Tiles can run
@@ -57,6 +57,22 @@ Windows DPAPI for your Windows user.
 To add PC apps a tile can start: PC → **Apps** tab → **Add app…** (an `.exe` or shortcut). The phone
 can only start apps in that list.
 
+## Home page: clock and media controller (phone)
+The app runs in landscape. Page 1 (**Home**) shows the clock on the left and, on the right, a
+now-playing card for whatever plays on the PC: album art, title, artist and the player (Chrome,
+Edge, Spotify…), a big play/pause button, previous/next, and a progress bar you can drag to jump.
+Below it, **PC volume** and **PC screen brightness** sliders with − / + buttons; tap the speaker icon
+to mute. Swipe left for your tile pages; a small clock stays at the top there.
+
+How it works on the PC: the companion uses Windows' own media session API (the same one behind
+the media controls in the Windows volume flyout). Browsers publish YouTube and YouTube Music tabs
+there, so play/pause, next and previous reach the tab directly, even when the browser isn't the
+active window. If nothing has published a session, media tiles fall back to media keys.
+* *Next* is greyed out when the player offers no next track (normal YouTube: only with autoplay or in
+  a playlist). *Previous* on YouTube outside a playlist restarts the current video instead.
+* Brightness: laptop/tablet built-in screens work through Windows. External monitors work only if they
+  support DDC/CI and have it turned on in their own menu; otherwise the slider says it isn't adjustable.
+
 ## Ways to connect
 The phone tries these in order every time it connects and uses the first that answers. The pill
 shows which one is in use, e.g. `MY-PC · USB cable`.
@@ -75,6 +91,10 @@ shows which one is in use, e.g. `MY-PC · USB cable`.
    only for an already-paired DeskDeck connection; pairing over Bluetooth isn't supported.
 
 ## Edit shortcuts from the PC
+The companion window is a local web page shown with Microsoft Edge WebView2 (built into Windows 11
+and current Windows 10). It has no network access of its own. If WebView2 is missing, the window
+says how to install it; the phone connection keeps working from the tray either way.
+
 DeskDeck → **Shortcuts**. While the phone is connected you see its pages and tiles. Click a tile
 (or an empty one) to choose: PC keyboard shortcut (click the box and press the keys; tick *Add
 Windows key* for Win combos), website, PC app (from your allowed list, with *Add app…* right
@@ -176,6 +196,7 @@ publish\DeskDeckCompanion.exe
 * `app/.../model` – tile and action model (serialisable, versioned layout file).
 * `app/.../data` – layout file and pairing storage.
 * `app/.../actions` – phone-side actions.
+* `windows/DeskDeck.Companion/web/index.html` – the companion's interface (HTML/CSS/JS, embedded in the exe).
 * `app/.../net` – protocol, transports (Wi-Fi/USB sockets) and connection manager (no Android
   imports; tested on a desktop JVM). `app/.../bluetooth` – the Android Bluetooth link.
 * `app/.../ui` – Compose screens.

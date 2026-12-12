@@ -57,6 +57,12 @@ class ConnectionManager(
     private val _status = MutableStateFlow<PcStatus>(PcStatus.NotPaired)
     val status: StateFlow<PcStatus> = _status.asStateFlow()
 
+    private val _live = MutableStateFlow<PcLive?>(null)
+    /** Live media, volume and brightness from the connected PC; null when not connected. */
+    val live: StateFlow<PcLive?> = _live.asStateFlow()
+    private val _art = MutableStateFlow<Pair<String, ByteArray>?>(null)
+    val art: StateFlow<Pair<String, ByteArray>?> = _art.asStateFlow()
+
     private val lifecycle = Mutex()
     private var loop: Job? = null
     @Volatile private var session: PcSession? = null
@@ -111,7 +117,11 @@ class ConnectionManager(
                     s.onSetTile = { page, index, tile -> sync.applyTile(page, index, tile) }
                     scope.launch(Dispatchers.IO) { sync.layouts.collect { s.sendLayout(it) } }
                 }
+                val liveWatcher = scope.launch { s.live.collect { _live.value = it } }
+                val artWatcher = scope.launch { s.art.collect { _art.value = it } }
                 reason = s.run()
+                liveWatcher.cancel(); artWatcher.cancel()
+                _live.value = null
                 appsWatcher.cancel()
                 layoutWatcher?.cancel()
                 session = null
@@ -162,6 +172,13 @@ class ConnectionManager(
     fun setBluetooth(address: String?, name: String?) {
         store.setBluetooth(address, name)
         retryNow()
+    }
+
+    /** Media and PC controls from the home page (not tiles). Same rules as taps: never queued or resent. */
+    suspend fun control(c: PcControl): CommandResult {
+        val s = session
+        if (s == null || _status.value !is PcStatus.Connected) return CommandResult("offline", "PC not connected. Nothing was sent.")
+        return s.command(c.wire())
     }
 
     /** Sends one PC action. Fails immediately when offline; never queued or resent. */
@@ -232,4 +249,13 @@ interface LayoutSync {
     val layouts: kotlinx.coroutines.flow.Flow<JsonObject>
     /** Applies a tile edit from the PC. Returns null on success, or why it was refused. */
     fun applyTile(page: Int, index: Int, tile: JsonObject): String?
+}
+
+/** Controls on the phone's home page. */
+sealed interface PcControl {
+    fun wire(): JsonObject
+    data class Media(val key: String) : PcControl { override fun wire() = buildJsonObject { put("kind", "media"); put("key", key) } }
+    data class Volume(val level: Float) : PcControl { override fun wire() = buildJsonObject { put("kind", "volume"); put("level", level.coerceIn(0f, 1f).toDouble()) } }
+    data class Brightness(val level: Int) : PcControl { override fun wire() = buildJsonObject { put("kind", "brightness"); put("level", level.coerceIn(0, 100)) } }
+    data class Seek(val seconds: Double) : PcControl { override fun wire() = buildJsonObject { put("kind", "seek"); put("position", seconds.coerceAtLeast(0.0)) } }
 }

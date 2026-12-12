@@ -1,4 +1,4 @@
-# DeskDeck 1.2: test it yourself
+# DeskDeck 1.3: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
@@ -79,6 +79,24 @@ Windows version you used.
 - [ ] K3. Bluetooth: pair phone and PC in their Bluetooth settings. PC → Settings → tick *Bluetooth* (Home shows it listening). Phone → pill → *Ways to connect* → *Choose PC…* → pick the PC. Turn phone Wi-Fi off and unplug USB: the pill shows `· Bluetooth` and PC tiles work (may take a few seconds longer).
 - [ ] K4. Bluetooth *Turn off* on the phone, or untick it on the PC: the phone stops using it.
 
+## L. Home page media controller (phone, landscape)
+- [ ] L1. The app opens in landscape (and stays landscape when you turn the phone). Page 1 shows the clock on the left and the media card and PC controls on the right.
+- [ ] L2. Play a song on **YouTube Music** in Chrome or Edge on the PC. Within ~2 s the card shows the title, artist, album art and "Chrome"/"Edge"; the progress bar moves.
+- [ ] L3. Tap pause/play, next and previous: the browser tab reacts even when another window is in front.
+- [ ] L4. Normal **YouTube** video: play/pause works; next works with autoplay on or in a playlist (greyed out otherwise); previous restarts the video.
+- [ ] L5. Drag the progress bar: the song jumps there.
+- [ ] L6. Spotify desktop app: same as L2–L3.
+- [ ] L7. Volume slider and − / +: the Windows volume changes, and changing it on the PC moves the phone slider within ~1 s. Tap the speaker icon: mutes/unmutes.
+- [ ] L8. Brightness slider on a laptop: the screen brightness changes. On a desktop with an external monitor: works if the monitor has DDC/CI on; otherwise the phone says *PC brightness not adjustable*.
+- [ ] L9. Swipe left: your tile pages, with a small clock at the top.
+
+## M. New Windows window
+- [ ] M1. The window shows the new dark design (sidebar, glass cards). Home shows the same now-playing card with volume and brightness sliders, the three connections and the activity list.
+- [ ] M2. Pair a phone: before you click *Start pairing* the QR area is a dashed placeholder (not a white box). After clicking, the QR code and countdown appear.
+- [ ] M3. Shortcuts: icons no longer overlap the titles; the phone picker (with 2+ phones) and page tabs match the dark theme. Edit a tile in the dialog and save: the phone updates.
+- [ ] M4. Settings switches, Apps add/remove, and Revoke (click twice) work.
+- [ ] M5. If the window is blank or shows a WebView2 message, tell me your Windows version.
+
 ## F. Old hardware feel
 - [ ] F1. On your oldest phone, tap tiles quickly: each press reacts at once, no stutter when the message bar appears.
 - [ ] F2. Leave it on the desk for an hour on the charger: screen stays on, clock keeps the right time.
@@ -91,11 +109,14 @@ Windows version you used.
 |---|---|
 | Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.5 MB) and Android lint has no errors | Passed |
 | Windows companion builds as a self-contained win-x64 exe | Passed (built on Linux; **not run on Windows**) |
-| 37 server tests (xUnit), including website address rules and the new action types,: pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
+| 39 server tests (xUnit), including website address rules and the new action types,: pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
 | Phone connection code vs. the real Windows server code (TestHost records actions instead of pressing keys): wrong code, pair, connect, hotkey/media/launch, PC drops link, PC website, mic toggle, offline taps not sent, reconnect with no replay, pause/resume, revoke, re-pair, forget | Passed |
 | Phone model tests (shortcut grammar, link rules, QR payload, layout save format, old-layout migration, grid shrink keeps every shortcut, page add/rename/delete limits, PC tile edits checked like the phone editor, HKDF vector) | Passed |
 | Phone code vs. real Windows server code, new in 1.2: phone sends its layout, PC edits a tile and the phone saves it keeping its own id, a Win+L edit is refused with the reason, reconnect over the USB path (localhost, as adb reverse provides) | Passed |
 | Windows app new screens (Shortcuts editor dialog, Settings, Home connections card, close-to-tray) | Builds; **not run on Windows**. I couldn't reproduce the blank screen you saw, so the fixes target the likely causes (window fade, slide animation, fixed pixel positions at high display scaling, card painting); please re-check H1–H2 |
+| 1.3: PC reports what's playing, volume and album art to the phone; phone's volume, brightness and seek commands reach the PC (phone code vs. real server code), plus 2 new server tests | Passed |
+| 1.3: phone Home page rendered in landscape (playing, no artwork, not connected, analog clock) and the new Windows window rendered in Chrome with sample data | Looked right in the rendered previews; **not run** on a real phone or Windows |
+| 1.3: Windows media session (YouTube/Spotify control), volume and brightness APIs, WebView2 window | **Untested**: needs real Windows |
 | USB cable on real hardware (adb reverse) | **Untested** with a real phone; the phone side of it is the localhost path tested above |
 | Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
 | Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |

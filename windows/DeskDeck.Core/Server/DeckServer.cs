@@ -31,6 +31,7 @@ public sealed class DeckServer : IAsyncDisposable
     private readonly ConcurrentDictionary<string, RecentIds> _recent = new();
     private readonly ConcurrentDictionary<IPAddress, Queue<DateTimeOffset>> _failures = new();
     private readonly object _execLock = new();
+    private readonly IStatusSource? _status;
     private TcpListener? _listener;
     private Task? _acceptLoop;
 
@@ -45,6 +46,7 @@ public sealed class DeckServer : IAsyncDisposable
         public DateTimeOffset Since { get; } = DateTimeOffset.Now;
         public SemaphoreSlim WriteLock { get; } = new(1, 1);
         public JsonObject? Layout { get; set; }
+        public string? SentArtId { get; set; }
     }
 
     private sealed class RecentIds
@@ -63,8 +65,10 @@ public sealed class DeckServer : IAsyncDisposable
         }
     }
 
-    public DeckServer(IDeckStore store, IActionExecutor exec, PairingManager pairing, Action<string>? log = null, IPAddress? bind = null, int? port = null)
+    public DeckServer(IDeckStore store, IActionExecutor exec, PairingManager pairing, Action<string>? log = null, IPAddress? bind = null, int? port = null, IStatusSource? status = null)
     {
+        _status = status;
+        if (_status != null) _status.Changed += () => _ = BroadcastStatusAsync();
         _store = store;
         _exec = exec;
         _pairing = pairing;
@@ -281,6 +285,7 @@ public sealed class DeckServer : IAsyncDisposable
         try
         {
             await SendAsync(conn, AppsMessage("ready")).ConfigureAwait(false);
+            await SendStatusAsync(conn).ConfigureAwait(false);
             await ReadLoopAsync(conn).ConfigureAwait(false);
         }
         finally
@@ -332,6 +337,31 @@ public sealed class DeckServer : IAsyncDisposable
                     break; // ignore unknown messages from newer phones
             }
         }
+    }
+
+    /// <summary>Sends live PC status (media, volume, brightness) to every connected phone.</summary>
+    private async Task BroadcastStatusAsync()
+    {
+        foreach (var c in _conns.Values)
+        {
+            try { await SendStatusAsync(c).ConfigureAwait(false); }
+            catch (Exception) { /* that connection is closing */ }
+        }
+    }
+
+    private async Task SendStatusAsync(Conn c)
+    {
+        if (_status == null) return;
+        var snap = _status.Snapshot();
+        var art = _status.Artwork();
+        // Artwork is sent once per track, separately, so frequent status updates stay small.
+        if (art is { } a && a.Id != c.SentArtId)
+        {
+            await SendAsync(c, new JsonObject { ["t"] = "art", ["id"] = a.Id, ["jpeg"] = Convert.ToBase64String(a.Jpeg) }).ConfigureAwait(false);
+            c.SentArtId = a.Id;
+        }
+        snap["t"] = "status";
+        await SendAsync(c, snap).ConfigureAwait(false);
     }
 
     private async Task HandleCommandAsync(Conn c, JsonObject m)

@@ -26,6 +26,7 @@ import com.deskdeck.app.model.Defaults
 import com.deskdeck.app.model.LayoutCodec
 import com.deskdeck.app.net.LayoutSync
 import com.deskdeck.app.net.Transport
+import com.deskdeck.app.net.PcControl
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
@@ -137,6 +138,19 @@ class InteropTest {
         delay(500)
         assertEquals(6, actions.size)
 
+        step("PC reports what's playing, volume and album art; phone sends volume, brightness and seek")
+        host("media")
+        withTimeout(10_000) { cm.live.first { it?.media?.title == "Taare" } }
+        val live = cm.live.value!!
+        assertEquals("Chrome", live.media!!.app)
+        assertEquals(0.42f, live.volume!!, 0.001f)
+        assertEquals(true, live.media!!.canNext)
+        withTimeout(10_000) { cm.art.first { it?.first == "art1" } }
+        assertEquals("sent", cm.control(PcControl.Volume(0.5f)).status)
+        assertEquals("sent", cm.control(PcControl.Brightness(40)).status)
+        assertEquals("sent", cm.control(PcControl.Seek(30.0)).status)
+        assertEquals(listOf("volume 0.50", "brightness 40", "seek 30"), actions.takeLast(3))
+
         step("PC revokes the phone: live connection closes and reconnects are refused")
         host("revoke")
         val err = waitFor { it is PcStatus.Error } as PcStatus.Error
@@ -153,7 +167,7 @@ class InteropTest {
         val c = PcProtocol.open(listOf("127.0.0.1"), port)
         val e = runCatching { PcProtocol.startSession(c, old.deviceId, old.psk) }.exceptionOrNull()
         assertTrue("old credentials rejected: $e", e is ProtocolError && e.code == "unknown_device")
-        assertEquals(6, actions.size)
+        assertEquals(9, actions.size)
         step("done")
     }
 }

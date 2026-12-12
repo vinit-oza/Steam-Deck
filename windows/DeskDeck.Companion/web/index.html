@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>DeskDeck Companion</title>
+<style>
+:root{
+  --bg:#0b0d12; --panel:rgba(255,255,255,.045); --panel-2:rgba(255,255,255,.07); --line:rgba(255,255,255,.085); --line-2:rgba(255,255,255,.14);
+  --text:#eceef2; --muted:#9aa3b2; --faint:#6b7383; --accent:#5b8def; --accent-2:#7aa5ff; --ok:#3fb950; --warn:#d29922; --bad:#f85149;
+  --r:14px; --r-sm:10px; --blur:saturate(140%) blur(22px);
+  --font:"Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif; --mono:"Cascadia Mono","Consolas","JetBrains Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 var(--font);-webkit-font-smoothing:antialiased;overflow:hidden;user-select:none}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;
+  background:radial-gradient(900px 600px at 8% -10%,rgba(76,110,180,.28),transparent 60%),
+             radial-gradient(700px 500px at 105% 110%,rgba(32,128,118,.20),transparent 60%),
+             radial-gradient(500px 400px at 60% 40%,rgba(120,90,170,.08),transparent 70%)}
+button,input,select{font:inherit;color:inherit}
+svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i.f{fill:currentColor;stroke:none}
+.app{position:relative;display:grid;grid-template-columns:232px 1fr;height:100%}
+
+/* sidebar */
+.side{display:flex;flex-direction:column;padding:20px 12px 14px;border-right:1px solid var(--line);background:rgba(10,12,18,.45);backdrop-filter:var(--blur)}
+.brand{display:flex;gap:12px;align-items:center;padding:4px 10px 22px}
+.logo{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,#3b6fd8,#1f8f86);box-shadow:0 6px 18px rgba(59,111,216,.35)}
+.logo svg{width:20px;height:20px;stroke:#fff}
+.brand b{display:block;font-size:15px;letter-spacing:.2px}
+.brand span{font-size:12px;color:var(--muted)}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{all:unset;display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:9px;color:var(--muted);cursor:pointer;position:relative;transition:background .15s,color .15s}
+.nav button:hover{background:rgba(255,255,255,.04);color:var(--text)}
+.nav button.on{background:rgba(91,141,239,.12);color:var(--text)}
+.nav button.on::before{content:"";position:absolute;left:-12px;top:9px;bottom:9px;width:3px;border-radius:3px;background:var(--accent)}
+.nav .badge{margin-left:auto;font-size:11px;padding:1px 7px;border-radius:20px;background:rgba(63,185,80,.15);color:var(--ok)}
+.side .grow{flex:1}
+.side .foot{padding:10px;font-size:12px;color:var(--faint)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px;border-radius:9px;border:1px solid var(--line-2);background:var(--panel-2);cursor:pointer;transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.1)}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:var(--accent);border-color:transparent;color:#fff;font-weight:600}
+.btn.primary:hover{background:var(--accent-2)}
+.btn.danger{color:#ffb4ae;border-color:rgba(248,81,73,.35);background:rgba(248,81,73,.08)}
+.btn.danger:hover{background:rgba(248,81,73,.16)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover{color:var(--text);background:rgba(255,255,255,.05)}
+.btn.icon{width:36px;padding:0}
+.btn:disabled{opacity:.45;cursor:default}
+
+/* main */
+.main{overflow:auto;padding:28px 34px 40px}
+.main::-webkit-scrollbar{width:10px}.main::-webkit-scrollbar-thumb{background:rgba(255,255,255,.08);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+header.page{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:22px}
+header.page h1{margin:0;font-size:24px;font-weight:600;letter-spacing:-.2px}
+header.page p{margin:4px 0 0;color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);backdrop-filter:var(--blur);box-shadow:0 10px 30px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.04);padding:20px}
+.card h2{margin:0 0 4px;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.7px}
+.grid2{display:grid;grid-template-columns:1.35fr 1fr;gap:16px}
+.stack{display:flex;flex-direction:column;gap:16px}
+.row{display:flex;align-items:center;gap:12px}
+.muted{color:var(--muted)} .faint{color:var(--faint)} .small{font-size:12.5px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 4px rgba(63,185,80,.14)} .dot.warn{background:var(--warn);box-shadow:0 0 0 4px rgba(210,153,34,.14)} .dot.bad{background:var(--bad);box-shadow:0 0 0 4px rgba(248,81,73,.14)}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:30px;background:var(--panel-2);border:1px solid var(--line);font-size:13px}
+.empty{padding:26px;text-align:center;color:var(--muted)}
+
+/* now playing */
+.np{display:grid;grid-template-columns:132px 1fr;gap:20px;align-items:center;position:relative;overflow:hidden;min-height:172px}
+.np .bgart{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(40px) saturate(120%);opacity:.35;pointer-events:none}
+.np .art{position:relative;width:132px;height:132px;border-radius:12px;background:linear-gradient(135deg,#252b3a,#161a24);display:grid;place-items:center;background-size:cover;background-position:center;box-shadow:0 10px 26px rgba(0,0,0,.4)}
+.np .art svg{width:40px;height:40px;stroke:var(--faint)}
+.np .meta{position:relative;min-width:0}
+.np .src{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.np .title{font-size:20px;font-weight:600;margin:6px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.np .artist{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.np .ctl{display:flex;align-items:center;gap:10px;margin-top:14px}
+.np .ctl .play{width:44px;height:44px;border-radius:50%;background:var(--text);color:#0b0d12;border:0;display:grid;place-items:center;cursor:pointer}
+.np .ctl .play svg{width:18px;height:18px}
+.bar{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.bar .track{flex:1;height:4px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
+.bar .fill{height:100%;background:var(--text);border-radius:4px;width:0}
+.slider{display:grid;grid-template-columns:22px 1fr 44px;align-items:center;gap:12px;padding:10px 0}
+.slider span{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:4px;background:linear-gradient(to right,var(--accent) var(--p,50%),rgba(255,255,255,.12) var(--p,50%));outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.4);cursor:pointer}
+input[type=range]:disabled{opacity:.4}
+
+/* connections */
+.conn{display:flex;flex-direction:column}
+.conn .it{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.conn .it:first-of-type{border-top:0}
+.ic{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:var(--panel-2);border:1px solid var(--line)}
+.conn b{font-weight:600;display:block}
+.conn .s{font-size:12.5px;color:var(--muted)}
+
+/* log */
+.log{font-family:var(--mono);font-size:12px;color:var(--muted);max-height:180px;overflow:auto;white-space:pre-wrap;user-select:text}
+.log div{padding:3px 0;border-top:1px solid rgba(255,255,255,.04)}
+
+/* shortcuts */
+.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.select{position:relative}
+.select select{-webkit-appearance:none;appearance:none;height:36px;padding:0 36px 0 12px;border-radius:9px;border:1px solid var(--line-2);background:var(--panel-2);min-width:220px;cursor:pointer}
+.select select option{background:#151923;color:var(--text)}
+.select svg{position:absolute;right:10px;top:9px;pointer-events:none;color:var(--muted)}
+.seg{display:inline-flex;padding:3px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+.seg button{all:unset;padding:6px 14px;border-radius:7px;color:var(--muted);cursor:pointer;font-size:13px}
+.seg button.on{background:rgba(255,255,255,.1);color:var(--text)}
+.tiles{display:grid;gap:12px}
+.tile{position:relative;border-radius:12px;border:1px solid var(--line);background:linear-gradient(160deg,color-mix(in srgb,var(--c) 22%,transparent),rgba(255,255,255,.03));padding:14px;min-height:104px;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;gap:10px;transition:transform .12s,border-color .12s,background .12s;text-align:left}
+.tile:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--c) 55%,transparent)}
+.tile .ti{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 38%,transparent)}
+.tile .ti svg{width:17px;height:17px}
+.tile b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.empty{--c:#6b7383;border-style:dashed;background:transparent;color:var(--muted)}
+.tile.empty .ti{background:rgba(255,255,255,.05)}
+.where{position:absolute;top:12px;right:12px;font-size:10.5px;letter-spacing:.6px;color:var(--muted);font-weight:600}
+.notice{margin-top:14px;font-size:13px;min-height:20px}
+.notice.ok{color:var(--ok)} .notice.bad{color:var(--bad)}
+
+/* pair */
+.pair{display:grid;grid-template-columns:260px 1fr;gap:28px;align-items:center}
+.qr{width:260px;height:260px;border-radius:14px;display:grid;place-items:center;background:#fff;padding:12px}
+.qr img{width:100%;height:100%;image-rendering:pixelated}
+.qr.idle{background:rgba(255,255,255,.03);border:1.5px dashed var(--line-2);color:var(--faint);text-align:center;font-size:13px;padding:24px}
+.qr.idle svg{width:46px;height:46px;margin-bottom:10px}
+.code{font-family:var(--mono);font-size:34px;letter-spacing:4px;font-weight:600;margin:6px 0 12px}
+.ring{display:flex;align-items:center;gap:12px;color:var(--muted);margin-bottom:18px}
+.ring svg{width:38px;height:38px;transform:rotate(-90deg)}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:13px;margin-top:16px}
+.kv div:nth-child(odd){color:var(--muted)}
+.kv div:nth-child(even){font-family:var(--mono);user-select:text}
+.steps{margin:0;padding-left:18px;color:var(--muted)} .steps li{margin:4px 0}
+
+/* lists */
+.list .li{display:grid;grid-template-columns:36px 1fr auto;gap:14px;align-items:center;padding:14px 4px;border-top:1px solid var(--line)}
+.list .li:first-child{border-top:0}
+.list b{display:block;font-weight:600}
+.list .s{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* settings */
+.set{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.set:first-of-type{border-top:0}
+.set b{display:block;font-weight:600}
+.set p{margin:2px 0 0;font-size:12.5px;color:var(--muted);max-width:560px}
+.sw{position:relative;width:40px;height:22px;border-radius:22px;background:rgba(255,255,255,.14);cursor:pointer;transition:background .15s;flex:none;border:0}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on{background:var(--accent)} .sw.on::after{left:21px}
+
+/* modal */
+.scrim{position:fixed;inset:0;background:rgba(5,7,12,.55);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;z-index:10}
+.scrim.show{display:flex}
+.modal{width:640px;max-height:88vh;overflow:auto;background:rgba(22,26,36,.86);border:1px solid var(--line-2);border-radius:16px;backdrop-filter:var(--blur);box-shadow:0 30px 80px rgba(0,0,0,.5);padding:24px}
+.modal h3{margin:0 0 18px;font-size:18px;font-weight:600}
+.fld{margin-bottom:16px}
+.fld label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600;letter-spacing:.3px}
+.inp{width:100%;height:38px;border-radius:9px;border:1px solid var(--line-2);background:rgba(0,0,0,.22);padding:0 12px;outline:none}
+.inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,141,239,.2)}
+.inp.rec{font-family:var(--mono);cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{all:unset;display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:9px;border:1px solid var(--line-2);color:var(--muted);cursor:pointer;font-size:13px}
+.chip.on{border-color:var(--accent);background:rgba(91,141,239,.14);color:var(--text)}
+.icons{display:grid;grid-template-columns:repeat(12,1fr);gap:6px}
+.icons button{all:unset;height:34px;border-radius:8px;display:grid;place-items:center;cursor:pointer;color:var(--muted)}
+.icons button:hover{background:rgba(255,255,255,.06)} .icons button.on{background:rgba(91,141,239,.2);color:var(--text)}
+.swatches{display:flex;gap:10px}
+.swatches button{all:unset;width:26px;height:26px;border-radius:50%;background:var(--c);cursor:pointer;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15)}
+.swatches button.on{box-shadow:0 0 0 2px var(--bg),0 0 0 4px #fff}
+.hint{font-size:12.5px;color:var(--muted);margin-top:6px}
+.err{color:var(--bad);font-size:13px;min-height:18px}
+.actions{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
+.chk{display:inline-flex;align-items:center;gap:8px;margin-top:8px;color:var(--muted);font-size:13px;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="logo"><svg viewBox="0 0 24 24" class="i"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 10h2M14 10h2M8 14h8"/></svg></div><div><b>DeskDeck</b><span>Companion</span></div></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="grow"></div>
+    <button class="btn ghost" id="exitBtn" style="justify-content:flex-start;margin:0 0 6px"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v9M7.5 6.5a7 7 0 1 0 9 0"/></svg>Exit DeskDeck</button>
+    <div class="foot" id="foot">Local only · no cloud</div>
+  </aside>
+  <main class="main" id="main"></main>
+</div>
+<div class="scrim" id="scrim"><div class="modal" id="modal"></div></div>
+
+<script>
+"use strict";
+// ---------- bridge ----------
+const host = window.chrome && window.chrome.webview;
+const send = m => host ? host.postMessage(m) : console.log("send", JSON.stringify(m));
+let S = window.DD_MOCK || null;          // latest state from the app
+let page = (S && S.page) || "home";
+let selPhone = null, selPage = 0, notice = null, editor = null;
+if (host) host.addEventListener("message", e => onMsg(e.data));
+function onMsg(m){
+  if (m.type === "state"){ S = m.state; if (m.page) page = m.page; render(); }
+  else if (m.type === "page"){ page = m.page; render(); }
+  else if (m.type === "editResult"){ notice = {ok:m.ok, text: m.ok ? "Saved on the phone." : "The phone refused it: " + (m.error || "unknown reason")}; if (m.ok) closeModal(); else if (editor) { editor.err = m.error || "Refused"; renderModal(); } render(); }
+}
+
+// ---------- icons ----------
+const P = {
+  home:'<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  keyboard:'<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h1M20 14h1"/>',
+  phone:'<rect x="6.5" y="2" width="11" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  apps:'<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>',
+  settings:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  play:'<path class="f" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>',
+  pause:'<rect class="f" x="6" y="5" width="4" height="14" rx="1"/><rect class="f" x="14" y="5" width="4" height="14" rx="1"/>',
+  next:'<path class="f" d="M5 6v12l9-6z"/><path d="M18 6v12"/>',
+  prev:'<path class="f" d="M19 6v12l-9-6z"/><path d="M6 6v12"/>',
+  stop:'<rect class="f" x="6" y="6" width="12" height="12" rx="2"/>',
+  vol:'<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  voldown:'<path d="M5 9.5v5h3.5L13 18V6L8.5 9.5z"/><path d="M16.5 9.5a3.5 3.5 0 0 1 0 5"/>',
+  mute:'<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
+  wifi:'<path d="M2.5 8.5a14 14 0 0 1 19 0M5.5 12a9.5 9.5 0 0 1 13 0M8.8 15.4a4.8 4.8 0 0 1 6.4 0"/><circle cx="12" cy="18.6" r=".9" class="f"/>',
+  usb:'<path d="M12 3v13M9.5 5.5 12 3l2.5 2.5M7 9v2.5l5 3 5-3V9"/><circle cx="12" cy="18.5" r="2"/><rect x="15.5" y="7" width="3" height="3" rx=".5"/><circle cx="7" cy="8" r="1.2"/>',
+  bt:'<path d="m7 7 10 10-5 4.5V2.5L17 7 7 17"/>',
+  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  micoff:'<path d="M15 10V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.6 2.5M5.5 11a6.5 6.5 0 0 0 10.6 5M18.4 12.6c.07-.5.1-1 .1-1.6M12 17.5V21M3 3l18 18"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  video:'<rect x="2.5" y="5.5" width="19" height="13" rx="3"/><path class="f" d="m10 9 5 3-5 3z"/>',
+  tv:'<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  headset:'<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="6" rx="1.5"/>',
+  monitor:'<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  laptop:'<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+  terminal:'<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
+  code:'<path d="m8 7-5 5 5 5M16 7l5 5-5 5"/>',
+  mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/>',
+  chat:'<path d="M4 5h16v11H9l-5 4z"/>',
+  call:'<path d="M5 3.5h3.5l2 5-2.5 1.5a11 11 0 0 0 6 6l1.5-2.5 5 2V19a2 2 0 0 1-2 2A17 17 0 0 1 3 5.5a2 2 0 0 1 2-2z"/>',
+  music:'<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  camera:'<path d="M3 8a2 2 0 0 1 2-2h2l2-2.5h6L17 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>',
+  photo:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  cloud:'<path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 8.5 4.75 4.75 0 0 1 17.5 18z"/>',
+  map:'<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 6.5l2.6 1.5M17.2 16l2.6 1.5M4.2 17.5 6.8 16M17.2 8l2.6-1.5"/>',
+  lock:'<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
+  copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+  paste:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.5h6V4M9 10h6M9 14h6"/>',
+  undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  save:'<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>',
+  star:'<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
+  bolt:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  game:'<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7 11v3M5.5 12.5h3M15.5 12h.01M18 13.5h.01"/>',
+  notes:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  x:'<path d="M6 6l12 12M18 6 6 18"/>',
+  trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M9 7V4h6v3"/>',
+  chev:'<path d="m6 9 6 6 6-6"/>',
+  link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  shield:'<path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.3 7.5 9.5 4.3-1.2 7.5-5 7.5-9.5V6z"/>',
+  power:'<path d="M12 3v9M7.5 6.5a7 7 0 1 0 9 0"/>',
+  disc:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+};
+const icon = (n, extra="") => { const p = P[n] || P.apps; const f = /class="f"/.test(p) && !/stroke/.test(p) ? "" : ""; return `<svg class="i ${extra}" viewBox="0 0 24 24">${p.replace(/class="f"/g,'style="fill:currentColor;stroke:none"')}</svg>`; };
+const TILE_ICON = {apps:"apps",web:"globe",video:"video",tv:"tv",headset:"headset",play_pause:"play",pause:"pause",skip_next:"next",skip_previous:"prev",stop:"stop",
+  volume_up:"vol",volume_down:"voldown",volume_off:"mute",mic:"mic",mic_off:"micoff",videocam:"video",videocam_off:"video",keyboard:"keyboard",desktop:"monitor",computer:"laptop",
+  terminal:"terminal",code:"code",mail:"mail",chat:"chat",call:"call",music:"music",camera:"camera",photo:"photo",calendar:"calendar",timer:"clock",alarm:"clock",cloud:"cloud",
+  map:"map",search:"search",settings:"gear",lock:"lock",screenshot:"photo",copy:"copy",paste:"paste",undo:"undo",save:"save",light:"sun",home:"home",star:"star",bolt:"bolt",game:"game",notes:"notes"};
+const COLORS = {BLUE:"#3b82f6",TEAL:"#14b8a6",GREEN:"#22c55e",AMBER:"#f59e0b",ORANGE:"#f97316",ROSE:"#f43f5e",VIOLET:"#8b5cf6",SLATE:"#94a3b8"};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = s => { s = Math.max(0, Math.floor(s||0)); return Math.floor(s/60) + ":" + String(s%60).padStart(2,"0"); };
+
+// ---------- navigation ----------
+const PAGES = [["home","Home","home"],["shortcuts","Shortcuts","keyboard"],["pair","Pair a phone","qr"],["phones","Paired phones","phone"],["apps","Apps","apps"],["settings","Settings","settings"]];
+function renderNav(){
+  const n = (S && S.connections || []).length;
+  document.getElementById("nav").innerHTML = PAGES.map(([id,label,ic]) =>
+    `<button class="${page===id?"on":""}" data-p="${id}">${icon(ic)}<span>${label}</span>${id==="phones"&&n?`<span class="badge">${n} live</span>`:""}</button>`).join("");
+  document.querySelectorAll("#nav button").forEach(b => b.onclick = () => { page = b.dataset.p; notice = null; send({cmd:"page", page}); render(); });
+  document.getElementById("foot").textContent = "Version " + (S ? S.version : "") + " · local only, no cloud";
+}
+document.getElementById("exitBtn").onclick = () => send({cmd:"exit"});
+
+function render(){
+  if (!S) return;
+  renderNav();
+  const m = document.getElementById("main");
+  const keep = m.scrollTop;
+  m.innerHTML = ({home:Home, shortcuts:Shortcuts, pair:Pair, phones:Phones, apps:Apps, settings:Settings}[page] || Home)();
+  m.scrollTop = keep;
+  bind[page] && bind[page]();
+}
+const head = (t, p, right="") => `<header class="page"><div><h1>${t}</h1><p>${p}</p></div>${right}</header>`;
+const bind = {};
+
+// ---------- home ----------
+function statusPill(){ const s = S.status; return `<span class="pill"><span class="dot ${s.level}"></span>${esc(s.text)}</span>`; }
+function Home(){
+  const live = S.live || {}, md = live.media, vol = live.volume, br = live.brightness;
+  const art = live.art ? `style="background-image:url(${live.art})"` : "";
+  const np = md ? `
+    <div class="card np">
+      ${live.art ? `<div class="bgart" ${art}></div>` : ""}
+      <div class="art" ${art}>${live.art ? "" : icon("music")}</div>
+      <div class="meta">
+        <div class="src">${icon("disc")}${esc(md.app)} · ${md.playing ? "Playing" : "Paused"}</div>
+        <div class="title">${esc(md.title || "Unknown title")}</div>
+        <div class="artist">${esc(md.artist || "")}</div>
+        <div class="ctl">
+          <button class="btn icon ghost" data-media="previous" title="Previous">${icon("prev")}</button>
+          <button class="play" data-media="play_pause" title="Play / pause">${icon(md.playing ? "pause" : "play")}</button>
+          <button class="btn icon ghost" data-media="next" title="Next" ${md.canNext ? "" : "disabled"}>${icon("next")}</button>
+        </div>
+        ${md.duration > 0 ? `<div class="bar"><span id="npPos">${fmt(md.position)}</span><div class="track"><div class="fill" id="npFill" style="width:${100*md.position/md.duration}%"></div></div><span>${fmt(md.duration)}</span></div>` : ""}
+      </div>
+    </div>` : `<div class="card np"><div class="art">${icon("music")}</div><div class="meta"><div class="src">Media</div><div class="title">Nothing playing</div><div class="artist">Play something in a browser, Spotify or another media app. It shows here and on your phone.</div></div></div>`;
+  const conns = [["wifi","Wi-Fi",S.transports.wifi],["usb","USB cable",S.transports.usb],["bt","Bluetooth",S.transports.bluetooth]];
+  return head("Home", "Your phone controls this PC over the local network, a USB cable or Bluetooth.", statusPill()) + `
+  <div class="grid2">
+    <div class="stack">
+      ${np}
+      <div class="card">
+        <h2>PC controls</h2>
+        <div class="slider">${icon(vol && vol.muted ? "mute" : "vol")}<input type="range" id="vol" min="0" max="100" value="${vol ? Math.round(vol.level*100) : 0}" ${vol ? "" : "disabled"}><span id="volv">${vol ? Math.round(vol.level*100) + "%" : "—"}</span></div>
+        <div class="slider">${icon("sun")}<input type="range" id="bri" min="0" max="100" value="${br ? br.level : 0}" ${br ? "" : "disabled"}><span id="briv">${br ? br.level + "%" : "—"}</span></div>
+        ${br ? "" : `<div class="hint">Brightness: no display here lets Windows change it. External monitors need DDC/CI turned on in their own menu.</div>`}
+      </div>
+    </div>
+    <div class="stack">
+      <div class="card conn"><h2>Connections</h2>
+        ${conns.map(([ic,name,t]) => `<div class="it"><div class="ic">${icon(ic)}</div><div><b>${name}</b><div class="s">${esc(t.text)}</div></div><span class="dot ${t.level}"></span></div>`).join("")}
+      </div>
+      <div class="card"><h2>Activity</h2><div class="log">${(S.log||[]).slice(-40).reverse().map(l => `<div>${esc(l)}</div>`).join("") || '<div class="faint">Nothing yet.</div>'}</div></div>
+    </div>
+  </div>`;
+}
+let npTimer = null;
+bind.home = () => {
+  document.querySelectorAll("[data-media]").forEach(b => b.onclick = () => send({cmd:"media", key:b.dataset.media}));
+  const slide = (id, out, cmd, scale, suffix) => { const r = document.getElementById(id); if (!r) return; const upd = () => { r.style.setProperty("--p", r.value + "%"); document.getElementById(out).textContent = r.value + suffix; }; upd();
+    let t = 0; r.oninput = () => { upd(); const now = Date.now(); if (now - t > 120) { t = now; send({cmd, level: r.value * scale}); } }; r.onchange = () => send({cmd, level: r.value * scale}); };
+  slide("vol","volv","volume",0.01,"%"); slide("bri","briv","brightness",1,"%");
+  clearInterval(npTimer);
+  const md = S.live && S.live.media;
+  if (md && md.playing && md.duration > 0) { const t0 = Date.now(), p0 = md.position; npTimer = setInterval(() => { const p = Math.min(md.duration, p0 + (Date.now()-t0)/1000); const f = document.getElementById("npFill"), x = document.getElementById("npPos"); if (!f) return clearInterval(npTimer); f.style.width = (100*p/md.duration) + "%"; x.textContent = fmt(p); }, 500); }
+};
+
+// ---------- shortcuts ----------
+function Shortcuts(){
+  const phones = (S.connections || []).filter(c => S.layouts && S.layouts[c.deviceId]);
+  if (!phones.length) return head("Shortcuts", "Change your phone's tiles from here.") + `<div class="card empty">${icon("phone")}<p>Connect your phone to see and edit its tiles.<br><span class="faint small">Open DeskDeck on the phone. It connects by itself once paired.</span></p></div>`;
+  if (!phones.some(p => p.deviceId === selPhone)) { selPhone = phones[0].deviceId; selPage = 0; }
+  const L = S.layouts[selPhone], pages = L.pages || [], grid = L.grid || {columns:2, rows:3};
+  if (selPage >= pages.length) selPage = 0;
+  const tiles = (pages[selPage] || {tiles:[]}).tiles;
+  const where = t => !t.action ? "" : t.action.type.startsWith("pc_") ? "PC" : "PHONE";
+  return head("Shortcuts", "Click a tile to change it. Changes appear on the phone straight away.") + `
+  <div class="toolbar">
+    ${phones.length > 1 ? `<div class="select"><select id="phoneSel">${phones.map(p => `<option value="${esc(p.deviceId)}" ${p.deviceId===selPhone?"selected":""}>${esc(p.name)}</option>`).join("")}</select>${icon("chev")}</div>` : `<span class="pill">${icon("phone")}${esc(phones[0].name)}</span>`}
+    ${pages.length > 1 ? `<div class="seg">${pages.map((p,i) => `<button data-pg="${i}" class="${i===selPage?"on":""}">${esc(p.name || "Page " + (i+1))}</button>`).join("")}</div>` : ""}
+    <span class="faint small" style="margin-left:auto">${grid.columns} × ${grid.rows} grid · ${pages.length} page${pages.length>1?"s":""} · grid size and pages are set on the phone</span>
+  </div>
+  <div class="tiles" style="grid-template-columns:repeat(${grid.columns},1fr)">
+    ${tiles.map((t,i) => t.action ? `
+      <button class="tile" data-i="${i}" style="--c:${COLORS[t.color]||COLORS.BLUE}"><span class="where">${where(t)}</span>
+        <div class="ti">${icon(TILE_ICON[t.icon] || "apps")}</div><div><b>${esc(t.label || "Untitled")}</b><div class="sub">${esc(summary(t.action))}</div></div></button>` : `
+      <button class="tile empty" data-i="${i}"><div class="ti">${icon("plus")}</div><div><b>Add a shortcut</b><div class="sub">Empty tile</div></div></button>`).join("")}
+  </div>
+  <div class="notice ${notice ? (notice.ok ? "ok" : "bad") : ""}">${notice ? esc(notice.text) : ""}</div>`;
+}
+function summary(a){
+  switch (a.type){
+    case "pc_hotkey": return "Keys · " + a.combo;
+    case "pc_url": return "Website · " + String(a.url).replace(/^https?:\/\//,"").replace(/\/$/,"");
+    case "pc_launch": return "Starts " + (a.appName || "an app");
+    case "pc_media": return "Media · " + String(a.key).toLowerCase().replace(/_/g," ");
+    case "pc_mic": return "Mute / unmute PC mic";
+    case "phone_app": return "Phone app · " + (a.appLabel || "");
+    case "phone_link": return "Phone link · " + a.uri;
+  } return a.type;
+}
+bind.shortcuts = () => {
+  const ps = document.getElementById("phoneSel"); if (ps) ps.onchange = () => { selPhone = ps.value; selPage = 0; render(); };
+  document.querySelectorAll("[data-pg]").forEach(b => b.onclick = () => { selPage = +b.dataset.pg; render(); });
+  document.querySelectorAll(".tile").forEach(b => b.onclick = () => openEditor(+b.dataset.i));
+};
+
+// ---------- tile editor ----------
+const KINDS = [["", "Nothing"],["pc_hotkey","Keyboard shortcut"],["pc_url","Website"],["pc_launch","PC app"],["pc_media","Media key"],["pc_mic","Mic mute"],["phone_link","Phone link"]];
+const MEDIA = [["PLAY_PAUSE","Play / Pause"],["NEXT","Next"],["PREVIOUS","Previous"],["STOP","Stop"],["VOLUME_UP","Volume up"],["VOLUME_DOWN","Volume down"],["MUTE","Mute"]];
+function openEditor(i){
+  const t = S.layouts[selPhone].pages[selPage].tiles[i];
+  const a = t.action || {};
+  const combo = a.type === "pc_hotkey" ? a.combo : "";
+  editor = { i, id:t.id, kind:a.type || "", label:t.label || "", icon:t.icon || "apps", color:t.color || "BLUE",
+    win: /(^|\+)Win(\+|$)/.test(combo), keys: combo.split("+").filter(k => k !== "Win").join("+"),
+    url:a.url || "", app:a.appId || ((S.apps[0]||{}).id || ""), media:a.key || "PLAY_PAUSE", link:a.uri || "", phoneApp: a.type === "phone_app" ? a : null, err:"" };
+  renderModal(); document.getElementById("scrim").classList.add("show");
+}
+function closeModal(){ editor = null; document.getElementById("scrim").classList.remove("show"); }
+document.getElementById("scrim").addEventListener("mousedown", e => { if (e.target.id === "scrim") closeModal(); });
+function composed(){ if (!editor.keys) return ""; const p = editor.keys.split("+"); if (editor.win) p.splice(p.length-1, 0, "Win"); return p.join("+"); }
+function renderModal(){
+  const e = editor; if (!e) return;
+  const kinds = e.phoneApp ? KINDS.concat([["phone_app","Phone app"]]) : KINDS;
+  let detail = "";
+  switch (e.kind){
+    case "pc_hotkey": detail = `<div class="fld"><label>SHORTCUT</label><input class="inp rec" id="rec" readonly value="${esc(composed() || "")}" placeholder="Click here, then press the keys"><label class="chk"><input type="checkbox" id="win" ${e.win?"checked":""}> Add the Windows key</label><div class="hint">Goes to whichever app is active on the PC. Windows keeps the Win key for itself, so tick the box to include it.</div></div>`; break;
+    case "pc_url": detail = `<div class="fld"><label>WEB ADDRESS</label><input class="inp" id="url" value="${esc(e.url)}" placeholder="www.youtube.com"><div class="hint">Opens in the PC's default browser.</div></div>`; break;
+    case "pc_launch": detail = `<div class="fld"><label>APP</label><div class="row"><div class="select" style="flex:1"><select id="app" style="width:100%">${S.apps.map(x => `<option value="${esc(x.id)}" ${x.id===e.app?"selected":""}>${esc(x.name)}</option>`).join("") || "<option value=''>No apps allowed yet</option>"}</select>${icon("chev")}</div><button class="btn" id="addApp">${icon("plus")}Add app</button></div><div class="hint">Only apps on your allowed list can be started from the phone.</div></div>`; break;
+    case "pc_media": detail = `<div class="fld"><label>KEY</label><div class="chips">${MEDIA.map(([k,l]) => `<button class="chip ${e.media===k?"on":""}" data-m="${k}">${l}</button>`).join("")}</div></div>`; break;
+    case "pc_mic": detail = `<div class="hint" style="margin-bottom:16px">Mutes or unmutes the PC's default microphone for every app.</div>`; break;
+    case "phone_link": detail = `<div class="fld"><label>LINK</label><input class="inp" id="link" value="${esc(e.link)}" placeholder="https://… or an app link"><div class="hint">Opens on the phone and works without the PC.</div></div>`; break;
+    case "phone_app": detail = `<div class="hint" style="margin-bottom:16px">Opens ${esc(e.phoneApp.appLabel)} on the phone. Pick a different phone app on the phone itself.</div>`; break;
+  }
+  document.getElementById("modal").innerHTML = `
+    <h3>${editor.kind ? "Edit shortcut" : "Add a shortcut"}</h3>
+    <div class="fld"><label>WHAT IT DOES</label><div class="chips">${kinds.map(([k,l]) => `<button class="chip ${e.kind===k?"on":""}" data-k="${k}">${l}</button>`).join("")}</div></div>
+    ${detail}
+    ${e.kind ? `
+    <div class="fld"><label>NAME</label><input class="inp" id="label" maxlength="40" value="${esc(e.label)}" placeholder="Shown on the tile"></div>
+    <div class="fld"><label>ICON</label><div class="icons">${Object.keys(TILE_ICON).map(k => `<button class="${e.icon===k?"on":""}" data-ic="${k}" title="${k.replace(/_/g," ")}">${icon(TILE_ICON[k])}</button>`).join("")}</div></div>
+    <div class="fld"><label>COLOUR</label><div class="swatches">${Object.entries(COLORS).map(([n,c]) => `<button class="${e.color===n?"on":""}" data-c="${n}" style="--c:${c}"></button>`).join("")}</div></div>` : `<div class="hint" style="margin-bottom:16px">The tile will be cleared.</div>`}
+    <div class="err" id="err">${esc(e.err)}</div>
+    <div class="actions"><button class="btn ghost" id="cancel">Cancel</button><button class="btn primary" id="save">Save to phone</button></div>`;
+  const $ = id => document.getElementById(id);
+  document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { capture(); e.kind = b.dataset.k; e.err = ""; suggest(); renderModal(); });
+  document.querySelectorAll("[data-ic]").forEach(b => b.onclick = () => { capture(); e.icon = b.dataset.ic; renderModal(); });
+  document.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { capture(); e.color = b.dataset.c; renderModal(); });
+  document.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { capture(); e.media = b.dataset.m; renderModal(); });
+  if ($("rec")) { $("rec").onkeydown = recordKey; $("win").onchange = () => { capture(); e.win = $("win").checked; renderModal(); }; }
+  if ($("addApp")) $("addApp").onclick = () => { capture(); send({cmd:"addApp"}); };
+  $("cancel").onclick = closeModal; $("save").onclick = save;
+}
+function capture(){ const e = editor, $ = id => document.getElementById(id);
+  if ($("label")) e.label = $("label").value; if ($("url")) e.url = $("url").value; if ($("link")) e.link = $("link").value; if ($("app")) e.app = $("app").value; }
+function suggest(){ const e = editor; const d = {pc_hotkey:["Shortcut","keyboard"],pc_url:["Website","web"],pc_launch:["App","desktop"],pc_media:["Play / Pause","play_pause"],pc_mic:["Mute PC mic","mic_off"],phone_link:["Link","web"]}[e.kind];
+  if (!d) return; if (!e.label) e.label = d[0]; if (e.icon === "apps") e.icon = d[1]; }
+const CODE = {Enter:"Enter",NumpadEnter:"Enter",Escape:"Esc",Tab:"Tab",Space:"Space",Backspace:"Backspace",Delete:"Delete",Insert:"Insert",Home:"Home",End:"End",PageUp:"PageUp",PageDown:"PageDown",
+  ArrowLeft:"Left",ArrowRight:"Right",ArrowUp:"Up",ArrowDown:"Down",PrintScreen:"PrintScreen",Pause:"Pause",Semicolon:";",Equal:"=",Comma:",",Minus:"-",Period:".",Slash:"/",Backquote:"`",BracketLeft:"[",Backslash:"\\",BracketRight:"]",Quote:"'"};
+function recordKey(ev){
+  ev.preventDefault(); ev.stopPropagation();
+  const c = ev.code; if (/^(Control|Shift|Alt|Meta|OS)/.test(c)) return;
+  let k = CODE[c];
+  if (!k && /^Key[A-Z]$/.test(c)) k = c.slice(3);
+  if (!k && /^Digit\d$/.test(c)) k = c.slice(5);
+  if (!k && /^F\d{1,2}$/.test(c)) k = c;
+  if (!k && /^Numpad\d$/.test(c)) k = "Num" + c.slice(6);
+  if (!k) { editor.err = "That key can't be used in a shortcut."; renderModal(); return; }
+  const p = []; if (ev.ctrlKey) p.push("Ctrl"); if (ev.altKey) p.push("Alt"); if (ev.shiftKey) p.push("Shift"); p.push(k);
+  capture(); editor.keys = p.join("+"); editor.err = ""; renderModal(); document.getElementById("rec").focus();
+}
+function save(){
+  capture(); const e = editor; let action = null;
+  switch (e.kind){
+    case "pc_hotkey": if (!e.keys) { e.err = "Click the box and press the keys first."; return renderModal(); } action = {type:"pc_hotkey", combo:composed()}; break;
+    case "pc_url": if (!e.url.trim()) { e.err = "Type a web address."; return renderModal(); } action = {type:"pc_url", url:e.url.trim()}; break;
+    case "pc_launch": { const app = S.apps.find(x => x.id === e.app); if (!app) { e.err = "Add an app to the allowed list first."; return renderModal(); } action = {type:"pc_launch", appId:app.id, appName:app.name}; break; }
+    case "pc_media": action = {type:"pc_media", key:e.media}; break;
+    case "pc_mic": action = {type:"pc_mic", mode:"toggle"}; break;
+    case "phone_link": { let l = e.link.trim(); if (!l) { e.err = "Type a link."; return renderModal(); } if (!l.includes(":")) l = "https://" + l; action = {type:"phone_link", uri:l}; break; }
+    case "phone_app": action = e.phoneApp; break;
+  }
+  const tile = action ? {id:e.id, label:e.label.trim(), icon:e.icon, color:e.color, action} : {id:e.id, label:"", icon:"apps", color:"BLUE", action:null};
+  e.err = ""; document.getElementById("err").textContent = "Sending to the phone…";
+  send({cmd:"saveTile", deviceId:selPhone, page:selPage, index:e.i, tile});
+}
+
+// ---------- pair ----------
+let pairTimer = null;
+function Pair(){
+  const p = S.pairing;
+  const qr = p ? `<div class="qr"><img src="${p.qr}" alt="Pairing QR code"></div>` : `<div class="qr idle"><div>${icon("qr")}<div>The QR code appears here when you start pairing.</div></div></div>`;
+  return head("Pair a phone", "Scan the QR code with DeskDeck on your phone, or type the code.") + `
+  <div class="card"><div class="pair">${qr}
+    <div>
+      <h2>Pairing code</h2>
+      <div class="code">${p ? esc(p.code) : "—————"}</div>
+      ${p ? `<div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" stroke="rgba(255,255,255,.12)" stroke-width="3" fill="none"/><circle id="ringC" cx="18" cy="18" r="15" stroke="var(--accent)" stroke-width="3" fill="none" stroke-linecap="round" stroke-dasharray="94.2" stroke-dashoffset="0"/></svg><span id="ringT">Expires in 3:00</span></div>` : `<p class="muted">Codes work once and expire after 3 minutes.</p>`}
+      <div class="row">${p ? `<button class="btn primary" id="startPair">New code</button><button class="btn ghost" id="cancelPair">Cancel</button>` : `<button class="btn primary" id="startPair" ${S.serverError ? "disabled" : ""}>Start pairing</button>`}</div>
+      ${S.lastPaired ? `<p style="color:var(--ok);margin:14px 0 0">✓ Paired with ${esc(S.lastPaired)}</p>` : ""}
+      <div class="kv"><div>PC name</div><div>${esc(S.pc.name)}</div><div>Address</div><div>${esc(S.pc.addresses.join(", ") || "no network found")}</div><div>Port</div><div>${S.pc.port}</div><div>Over USB</div><div>127.0.0.1 (turn on USB in Settings)</div></div>
+    </div></div></div>
+  <div class="card" style="margin-top:16px"><h2>On the phone</h2><ol class="steps"><li>Tap the status pill at the top of DeskDeck.</li><li>Tap <b>Scan QR code</b>, or type this PC's address and the code.</li><li>If Windows asks about network access, allow <b>Private networks</b> only.</li></ol></div>`;
+}
+bind.pair = () => {
+  const s = document.getElementById("startPair"); if (s) s.onclick = () => send({cmd:"startPairing"});
+  const c = document.getElementById("cancelPair"); if (c) c.onclick = () => send({cmd:"cancelPairing"});
+  clearInterval(pairTimer);
+  const p = S.pairing; if (!p) return;
+  const tick = () => { const left = Math.max(0, (p.expiresAt - Date.now())/1000); const C = document.getElementById("ringC"), T = document.getElementById("ringT"); if (!C) return clearInterval(pairTimer);
+    C.setAttribute("stroke-dashoffset", String(94.2 * (1 - left / p.lifetime))); T.textContent = left > 0 ? "Expires in " + fmt(left) : "Expired"; };
+  tick(); pairTimer = setInterval(tick, 500);
+};
+
+// ---------- phones ----------
+function Phones(){
+  const d = S.devices || [];
+  return head("Paired phones", "Phones that can control this PC. Revoking one disconnects it at once.") + `<div class="card list">${d.length ? d.map(x => `
+    <div class="li"><div class="ic">${icon("phone")}</div><div><b>${esc(x.name)}</b><div class="s">${x.connected ? `<span style="color:var(--ok)">Connected by ${esc(x.transport)}</span> · ` : "Not connected · "}paired ${esc(x.pairedAt)}</div></div><button class="btn danger" data-rv="${esc(x.id)}">Revoke</button></div>`).join("")
+    : `<div class="empty">No phones paired yet.<br><button class="btn primary" style="margin-top:12px" id="goPair">Pair a phone</button></div>`}</div>`;
+}
+bind.phones = () => {
+  document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => { if (b.dataset.confirm) send({cmd:"revoke", id:b.dataset.rv}); else { b.dataset.confirm = "1"; b.textContent = "Click again to revoke"; } });
+  const g = document.getElementById("goPair"); if (g) g.onclick = () => { page = "pair"; render(); };
+};
+
+// ---------- apps ----------
+function Apps(){
+  const a = S.apps || [];
+  return head("Apps", "The only programs a phone tile can start on this PC.", `<button class="btn primary" id="addApp2">${icon("plus")}Add app</button>`) + `<div class="card list">${a.length ? a.map(x => `
+    <div class="li"><div class="ic">${icon("apps")}</div><div><b>${esc(x.name)}</b><div class="s" title="${esc(x.path)}">${esc(x.path)}</div></div><button class="btn ghost icon" data-rm="${esc(x.id)}" title="Remove">${icon("trash")}</button></div>`).join("")
+    : `<div class="empty">No apps yet. Add a program (.exe) or shortcut so a phone tile can start it.</div>`}</div>`;
+}
+bind.apps = () => {
+  document.getElementById("addApp2").onclick = () => send({cmd:"addApp"});
+  document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => send({cmd:"removeApp", id:b.dataset.rm}));
+};
+
+// ---------- settings ----------
+function Settings(){
+  const s = S.settings, sw = (id, on) => `<button class="sw ${on?"on":""}" data-sw="${id}" role="switch" aria-checked="${on}"></button>`;
+  return head("Settings", "") + `
+  <div class="card"><h2>Window</h2>
+    <div class="set"><div><b>Keep running when I close the window</b><p>The close button hides DeskDeck to the tray so your phone stays connected. Use Exit DeskDeck to quit.</p></div>${sw("closeToTray", s.closeToTray)}</div>
+    <div class="set"><div><b>Start when I sign in to Windows</b><p>Starts minimised in the tray.</p></div>${sw("startup", s.startup)}</div>
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Connections</h2>
+    <div class="set"><div><b>USB cable</b><p>Phone: Developer options → USB debugging, plug in and allow this PC. PC: needs Android SDK Platform-Tools (adb). ${esc(S.transports.usb.text)}</p></div>${sw("usb", s.usb)}</div>
+    <div class="set"><div><b>Bluetooth</b><p>Pair the phone in Windows Settings → Bluetooth & devices, then choose this PC in the phone app. ${esc(S.transports.bluetooth.text)}</p></div>${sw("bluetooth", s.bluetooth)}</div>
+  </div>`;
+}
+bind.settings = () => document.querySelectorAll("[data-sw]").forEach(b => b.onclick = () => { const on = !b.classList.contains("on"); b.classList.toggle("on", on); send({cmd: b.dataset.sw === "startup" ? "setStartup" : "setFlag", name:b.dataset.sw, value:on}); });
+
+render();
+send({cmd:"ready"});
+</script>
+</body>
+</html>

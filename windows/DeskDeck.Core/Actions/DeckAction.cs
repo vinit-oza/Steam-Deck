@@ -13,6 +13,12 @@ public sealed record MediaAction(MediaKey Key) : DeckAction;
 public sealed record OpenUrlAction(Uri Url) : DeckAction;
 /// <summary>Toggles the Windows default microphone's mute (system-wide, not one app's hotkey).</summary>
 public sealed record MicToggleAction : DeckAction;
+/// <summary>Sets the PC's master (speaker) volume, 0.0–1.0.</summary>
+public sealed record VolumeSetAction(float Level) : DeckAction;
+/// <summary>Sets the screen brightness of the PC's displays that allow it, 0–100.</summary>
+public sealed record BrightnessSetAction(int Percent) : DeckAction;
+/// <summary>Jumps the current media to a position (seconds).</summary>
+public sealed record SeekAction(double Seconds) : DeckAction;
 
 /// <summary>
 /// Outcome reported back to the phone. "sent" means Windows accepted the input; it does not mean the
@@ -45,6 +51,14 @@ public static class ActionParser
         MediaKey.VolumeUp => 0xAF, MediaKey.VolumeDown => 0xAE, MediaKey.Mute => 0xAD, _ => 0,
     };
 
+    private static double Num(JsonObject a, string k)
+    {
+        if (a[k] is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Number
+            && double.TryParse(v.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)
+            && double.IsFinite(d)) return d;
+        throw new ProtocolException("bad_action", $"Missing number '{k}'");
+    }
+
     public static DeckAction Parse(JsonObject a)
     {
         var kind = Msg.Str(a, "kind");
@@ -66,6 +80,18 @@ public static class ActionParser
                 var mode = Msg.OptStr(a, "mode") ?? "toggle";
                 if (mode != "toggle") throw new ProtocolException("bad_action", $"Unknown mic mode '{mode}'");
                 return new MicToggleAction();
+            case "volume":
+                var level = Num(a, "level");
+                if (level is < 0 or > 1) throw new ProtocolException("bad_action", "Volume must be between 0 and 1");
+                return new VolumeSetAction((float)level);
+            case "brightness":
+                var pct = Num(a, "level");
+                if (pct is < 0 or > 100) throw new ProtocolException("bad_action", "Brightness must be between 0 and 100");
+                return new BrightnessSetAction((int)Math.Round(pct));
+            case "seek":
+                var pos = Num(a, "position");
+                if (pos is < 0 or > 86_400) throw new ProtocolException("bad_action", "Bad position");
+                return new SeekAction(pos);
             default:
                 throw new ProtocolException("unsupported", $"This PC companion doesn't support '{kind}' actions");
         }
