@@ -76,7 +76,8 @@ internal sealed class TrayContext : ApplicationContext
             Server = new DeckServer(Store, new WindowsExecutor(Store, Media, Status), Pairing, Log.Add, status: Status,
                 stats: Stats, transfers: new TransferOptions { IncomingDir = IncomingDir });
             Server.TransferChanged += u => Post(() => OnTransfer(u));
-            Server.ConnectionsChanged += () => Post(UpdateStatus);
+            Server.ConnectionsChanged += () => Post(() => { UpdateStatus(); if (!IsConnected) ScheduleTrim(); });
+            Server.TransfersIdle += () => Post(ScheduleTrim);
             Server.DevicePaired += (_, name) => Post(() =>
             {
                 LastPaired = (name, DateTimeOffset.Now);
@@ -136,6 +137,7 @@ internal sealed class TrayContext : ApplicationContext
     public void WindowClosedToTray()
     {
         _form = null;
+        UpdateActivity();
         if (!_toldAboutTray)
         {
             _toldAboutTray = true;
@@ -159,8 +161,34 @@ internal sealed class TrayContext : ApplicationContext
         return Store.Devices.Count == 0 ? "No phone paired yet" : "Waiting for your phone";
     }
 
+    private System.Windows.Forms.Timer? _trimTimer;
+
+    /// <summary>
+    /// A few seconds after the last transfer ends (or the phone disconnects), give the memory it used back to
+    /// Windows. Skipped if something started again in the meantime.
+    /// </summary>
+    private void ScheduleTrim()
+    {
+        _trimTimer ??= new System.Windows.Forms.Timer { Interval = 4000 };
+        _trimTimer.Stop();
+        _trimTimer.Tick -= OnTrimTick;
+        _trimTimer.Tick += OnTrimTick;
+        _trimTimer.Start();
+    }
+
+    private void OnTrimTick(object? sender, EventArgs e)
+    {
+        _trimTimer?.Stop();
+        if (Server?.TransfersRunning == true) return;
+        Memory.Trim();
+    }
+
+    /// <summary>Live PC status is only polled while a phone is connected or the window is open.</summary>
+    private void UpdateActivity() => Status?.SetActive(IsConnected || (_form != null && !_form.IsDisposed));
+
     private void UpdateStatus()
     {
+        UpdateActivity();
         var t = "DeskDeck: " + StatusText();
         _tray.Text = t.Length > 120 ? t[..120] : t;
         _form?.RefreshAll();
@@ -169,6 +197,7 @@ internal sealed class TrayContext : ApplicationContext
     public void ShowForm(int tab)
     {
         if (_form == null || _form.IsDisposed) _form = new MainForm(this);
+        UpdateActivity();
         _form.SelectTab(tab);
         _form.Show();
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
@@ -178,6 +207,7 @@ internal sealed class TrayContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         _tray.Visible = false;
+        _trimTimer?.Dispose();
         _tray.Dispose();
         Usb?.Dispose();
         Bluetooth?.Dispose();

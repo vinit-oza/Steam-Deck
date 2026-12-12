@@ -230,7 +230,20 @@ internal sealed class PcStatusSource : IStatusSource, IDisposable
         _media = media;
         _media.Changed += Kick;
         _debounce = new System.Threading.Timer(_ => Changed?.Invoke());
-        _poll = new System.Threading.Timer(_ => Poll(), null, 500, 1000);
+        _poll = new System.Threading.Timer(_ => Poll(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    private int _active;
+
+    /// <summary>
+    /// Volume, mic and brightness are only read while someone can see them: a phone is connected or the
+    /// window is open. In the tray with no phone, nothing is polled.
+    /// </summary>
+    public void SetActive(bool on)
+    {
+        if (Interlocked.Exchange(ref _active, on ? 1 : 0) == (on ? 1 : 0)) return;
+        if (on) { _lastBrightnessRead = DateTimeOffset.MinValue; _poll.Change(0, 1000); }
+        else _poll.Change(Timeout.Infinite, Timeout.Infinite);
     }
 
     /// <summary>Coalesces bursts of changes (e.g. while a slider moves) into one update.</summary>

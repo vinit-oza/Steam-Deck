@@ -120,7 +120,7 @@ Windows version you used.
 - [ ] O11. Close the DeskDeck window (X) and check Task Manager: the "msedgewebview2" processes under DeskDeck go away and memory drops; reopening from the tray works.
 
 ## R. New clock styles, fonts and editor (1.8)
-Install the 1.8 phone build (the PC can stay on 1.7).
+Install both 1.8 builds (R1–R11 are the phone, R12–R14 Windows).
 - [ ] R1. Without Edit mode, tap the clock: nothing happens and there is no "Clock style" button.
 - [ ] R2. Tap **Edit**: a yellow **Clock style** button appears on the clock. Tap it: the clock editor opens full screen with a live preview and samples of all six styles.
 - [ ] R3. Try each style: Classic, Bold, Flip, LED, Analog, Stacked. The preview and the samples show the current time; the home clock matches after **Done**.
@@ -132,6 +132,9 @@ Install the 1.8 phone build (the PC can stay on 1.7).
 - [ ] R9. Restart the app: style, font, colour, number change and seconds are kept. A phone that had "Digital" in 1.7 now shows Classic.
 - [ ] R10. Leave it on Flip or LED with seconds on for an hour: the phone doesn't get hot or laggy. (Tell me if it does; seconds redraw every second.)
 - [ ] R11. Memory: Settings → Apps → DeskDeck → Memory (or Developer options → Memory), note the average. Leave the Home page on for a few hours with the sky on: the number stays about the same instead of creeping up. Please send me the figure.
+- [ ] R12. Windows: install the 1.8 exe (Exit the old one from the tray first). Task Manager → Details, add the "Memory (private working set)" column if needed. With the window closed and the phone connected, note DeskDeckCompanion.exe's memory. Please send me the 1.7 and 1.8 figures if you still have 1.7 noted.
+- [ ] R13. Send a big file (1 GB) and run the speed test. About 5 seconds after both finish, DeskDeckCompanion.exe's memory drops back close to where it was in R12.
+- [ ] R14. Open the window, then click another app: the "msedgewebview2" processes under DeskDeck shrink a little after a few seconds. Click DeskDeck again: it works normally. Close the window: they disappear.
 
 ## Q. Speed test, logo, live tiles, clock (1.7)
 Install **both** 1.7 builds first.
@@ -202,6 +205,8 @@ Install **both** 1.6 builds first.
 | 1.8: clock settings read back old and unknown saved names safely; LED hours (blank leading digit in 12-hour mode) and seven-segment patterns: model tests | Passed |
 | 1.8: all six styles, the fonts, colours, seconds, Edit mode button, and the clock editor in landscape and portrait, rendered on a desktop with the real app code (Paparazzi) | Looked right; **not run** on a real phone |
 | 1.8: memory: per-frame drawing (sky, background glow, analog second hand, LED) reuses shapes and gradients built once per size; checked by reading the code and by re-rendering every sky phase and face after the change | Looked the same as before the change; actual RAM on a phone **not measured** (no phone here): needs R11 |
+| 1.8 Windows: server part of the app on Linux, phone code doing a file transfer and speed test: memory kept afterwards 109 MB (1.7) → 82 MB; .NET objects held 54 MB → 8 MB; peak 110 → 93 MB. Single-file build at start: private memory 28 MB compressed → 6 MB uncompressed | Measured here; **not measured on Windows** (needs R12–R14) |
+| 1.8 Windows: 59 server tests, Windows exe builds (1.8.0, icon present, memory setting inside) | Passed; exe **not run** on Windows |
 | 1.8: Flip, Fade and Slide number changes, rendered frame by frame on a desktop | Looked right (frames in `preview-1.8/`); smoothness on a real (old) phone **untested**: needs R6–R7, R10 |
 | Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button, 1.7 clock changes only in Edit mode, 1.8 clock editor: style, font, colour, number change, seconds, sky, saved after restart) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |

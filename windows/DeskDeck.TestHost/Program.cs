@@ -48,6 +48,8 @@ server.TransferChanged += u =>
 };
 server.LayoutChanged += id => File.WriteAllText(Path.Combine(dir, "layout.json"), server.GetLayout(id)?.ToJsonString() ?? "");
 server.EditResult += (id, ok, err) => File.AppendAllText(Path.Combine(dir, "edits.log"), (ok ? "ok" : "error " + err) + "\n");
+// Same as the Windows tray app: once the last transfer ends, collect and give the memory back.
+server.TransfersIdle += () => GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
 server.Start();
 File.WriteAllText(codeFile, pairing.Start());
 Console.WriteLine($"READY {server.BoundPort}");
@@ -106,6 +108,12 @@ while ((line = Console.ReadLine()) != null)
             Console.WriteLine("SETTILEBAD");
             break;
         case "revoke": foreach (var d in store.Devices) store.RemoveDevice(d.Id); Console.WriteLine("REVOKED"); break;
+        case "mem":
+        {
+            var gi = GC.GetGCMemoryInfo();
+            Console.WriteLine($"MEM heap={GC.GetTotalMemory(false) / 1024}KB gc_committed={gi.TotalCommittedBytes / 1024}KB");
+            break;
+        }
         case "quit": return;
     }
 }

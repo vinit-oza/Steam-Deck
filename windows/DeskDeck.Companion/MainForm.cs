@@ -366,11 +366,32 @@ internal sealed class MainForm : Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        // While minimised, ask WebView2 to keep as little in memory as it can.
+        UpdateMemoryTarget();
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        UpdateMemoryTarget();
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        UpdateMemoryTarget();
+    }
+
+    /// <summary>
+    /// While the window is minimised or another app is in front, ask WebView2 to keep as little in memory as it
+    /// can (it drops caches it can rebuild). Back to normal as soon as you click the window.
+    /// </summary>
+    private void UpdateMemoryTarget()
+    {
         try
         {
-            if (_web.CoreWebView2 != null)
-                _web.CoreWebView2.MemoryUsageTargetLevel = WindowState == FormWindowState.Minimized ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal;
+            if (_web.CoreWebView2 == null) return;
+            bool background = WindowState == FormWindowState.Minimized || Form.ActiveForm != this;
+            _web.CoreWebView2.MemoryUsageTargetLevel = background ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal;
         }
         catch (Exception) { }
     }

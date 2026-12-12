@@ -104,6 +104,10 @@ public sealed class DeckServer : IAsyncDisposable
     public event Action<string, string, string>? ClipboardReceived;
     /// <summary>File transfer progress, both directions.</summary>
     public event Action<TransferUpdate>? TransferChanged;
+    /// <summary>The last running transfer (or speed test) has ended: a good moment to give memory back.</summary>
+    public event Action? TransfersIdle;
+    /// <summary>True while any transfer or speed test is running.</summary>
+    public bool TransfersRunning => !_sessions.IsEmpty;
 
     /// <summary>True when this connected phone has clipboard sync turned on.</summary>
     public bool ClipboardOn(string deviceId) => _conns.TryGetValue(deviceId, out var c) && c.ClipOn;
@@ -400,7 +404,7 @@ public sealed class DeckServer : IAsyncDisposable
                         var saved = await s.ReceiveAsync(new DirectorySink(into, _xfer.MinFreeBytes)).ConfigureAwait(false);
                         _log($"Received {saved.Count} file(s) from {dev.Name}");
                     }
-                    finally { _sessions.TryRemove(id, out _); }
+                    finally { EndSession(id); }
                     break;
                 }
                 case "down":
@@ -441,7 +445,7 @@ public sealed class DeckServer : IAsyncDisposable
                         var want = (start["lanes"] as JsonArray)?.Select(n => (n as JsonValue)?.TryGetValue<int>(out var i) == true ? i : -1).ToArray() ?? [0];
                         await s.SendAsync(files, want).ConfigureAwait(false);
                     }
-                    finally { _sessions.TryRemove(offerId, out _); }
+                    finally { EndSession(offerId); }
                     break;
                 }
                 case "test_up":
@@ -464,7 +468,7 @@ public sealed class DeckServer : IAsyncDisposable
                         var want = (start["lanes"] as JsonArray)?.Select(n => (n as JsonValue)?.TryGetValue<int>(out var i) == true ? i : -1).ToArray() ?? [0];
                         await s.SendAsync([new OutgoingFile("speed-test", size, () => new PatternStream(size))], want).ConfigureAwait(false);
                     }
-                    finally { _sessions.TryRemove(id, out _); }
+                    finally { EndSession(id); }
                     break;
                 }
                 default: throw new ProtocolException("bad_msg", "Unknown transfer direction");
@@ -478,6 +482,12 @@ public sealed class DeckServer : IAsyncDisposable
     }
 
     private void Report(TransferUpdate u) => TransferChanged?.Invoke(u);
+
+    private void EndSession(string id)
+    {
+        _sessions.TryRemove(id, out _);
+        if (_sessions.IsEmpty) TransfersIdle?.Invoke();
+    }
 
     private static int Int(JsonObject m, string key) => (m[key] as JsonValue)?.TryGetValue<int>(out var i) == true ? i : 0;
     private static long Long(JsonObject m, string key) => (m[key] as JsonValue)?.TryGetValue<long>(out var i) == true ? i : 0;

@@ -161,8 +161,33 @@ samples of every style. Changes show at once and are kept on the phone.
   so they create no new objects per frame; before 1.8 the sky and background made new gradients on every
   frame. The Bold minute bar and LED redraw once a second, not every frame. Only your chosen font is loaded;
   opening the clock editor loads the other five as well (about 0.5 MB, the size of the font files).
-* Phone only: the Windows companion is unchanged in 1.8 and stays at 1.7.0, so its memory use is the same as
-  1.7 (the window's WebView2 processes still close when you close the window; the tray stays small).
+
+**Windows companion 1.8: less memory.** Nothing changes in how it looks or works; it just holds less.
+* **The exe is no longer compressed.** A compressed single-file exe has to unpack its code into memory on
+  every start; uncompressed, Windows reads the code straight from the file and can share or drop those pages.
+  The exe is bigger on disk (about 135 MB instead of 59 MB) but the zip is smaller (about 51 MB).
+* **Transfers give their memory back.** Transfer buffers now belong to the transfer and are freed when it
+  ends (before, they stayed parked in the app). About 4 seconds after the last transfer or speed test ends,
+  or after the phone disconnects, the app collects and returns the memory to Windows.
+* **Nothing is polled in the tray without a phone.** Volume, mic and brightness are only read while a phone
+  is connected or the window is open.
+* **Lighter window in the background.** When the DeskDeck window is minimised or another app is in front,
+  WebView2 is asked to drop what it can rebuild; clicking the window brings it back. Closing the window still
+  ends WebView2 completely (as since 1.5).
+* **Leaner garbage collector setting** (compacts more eagerly), on top of the 1.5 settings.
+
+What I measured (on this Linux build machine, with the server part of the app, running the phone's real
+connection code through a file transfer and a speed test; Windows itself and the WebView2 window can't run here):
+
+| | 1.7 | 1.8 |
+|---|---|---|
+| App memory kept after the transfer and speed test | 109 MB | 82 MB |
+| Of that, .NET objects still held | 54 MB | 8 MB |
+| Highest point during the test | 110 MB | 93 MB |
+| Private memory at start (single-file build), compressed vs. uncompressed exe | 28 MB | 6 MB |
+
+On Windows the numbers will differ (Windows also trims the tray app's working set after a transfer); please
+check them in Task Manager (CHECKLIST R12–R14).
 
 ### New in 1.7
 **Wi-Fi speed test.** Files → **Test speed** measures the network alone for about 20 seconds: phone → PC
@@ -369,7 +394,7 @@ Needs the .NET 10 SDK. Building works on Windows or Linux; running needs Windows
 cd windows
 dotnet test DeskDeck.Core.Tests
 dotnet publish DeskDeck.Companion -c Release -r win-x64 --self-contained true ^
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 publish\DeskDeckCompanion.exe
 ```
 (On Linux/macOS use `\` instead of `^` for line continuation.)

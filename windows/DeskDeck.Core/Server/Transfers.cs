@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -42,9 +41,11 @@ public sealed class XferLane : IDisposable
 
     private readonly Stream _s;
     private readonly SecureChannel _chan;
-    private readonly byte[] _in = ArrayPool<byte>.Shared.Rent(MaxRecord);
-    private readonly byte[] _plainIn = ArrayPool<byte>.Shared.Rent(MaxPlain);
-    private readonly byte[] _out = ArrayPool<byte>.Shared.Rent(MaxRecord + 4);
+    // Exact-size buffers owned by this lane: freed with it when the transfer ends. (Rented from the shared pool,
+    // a 512 KiB request got a 1 MiB array that then stayed parked in the process long after the transfer.)
+    private readonly byte[] _in = GC.AllocateUninitializedArray<byte>(MaxRecord);
+    private readonly byte[] _plainIn = GC.AllocateUninitializedArray<byte>(MaxPlain);
+    private readonly byte[] _out = GC.AllocateUninitializedArray<byte>(MaxRecord + 4);
     private readonly SemaphoreSlim _write = new(1, 1);
     private int _disposed;
 
@@ -112,14 +113,6 @@ public sealed class XferLane : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         try { _s.Dispose(); } catch (Exception) { }
-        // Buffers go back to the pool only once no write can still be using them.
-        if (_write.Wait(TimeSpan.FromSeconds(5)))
-        {
-            ArrayPool<byte>.Shared.Return(_out);
-            _write.Release();
-        }
-        ArrayPool<byte>.Shared.Return(_in);
-        ArrayPool<byte>.Shared.Return(_plainIn);
     }
 }
 
@@ -261,8 +254,22 @@ public sealed class PatternStream(long length) : Stream
 /// receiver → done {saved:[…]} | error                           either → pause | resume | cancel (lane 0)
 /// </code>
 /// </summary>
+/// <summary>
+/// A few exact-size chunk buffers reused within one transfer (at most about two per connection are in use at
+/// once). Unlike the process-wide shared pool, nothing is kept once the transfer is over.
+/// </summary>
+internal sealed class ChunkBuffers
+{
+    private readonly System.Collections.Concurrent.ConcurrentBag<byte[]> _free = [];
+    public byte[] Rent() => _free.TryTake(out var b) ? b : GC.AllocateUninitializedArray<byte>(XferLane.MaxPlain);
+    public void Return(byte[] b) => _free.Add(b);
+}
+
 public sealed class FileTransferSession
 {
+    /// <summary>Chunk buffers for sending, owned by this transfer so they're freed when it ends.</summary>
+    private readonly ChunkBuffers _buffers = new();
+
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan PingEvery = TimeSpan.FromSeconds(10);
     public const int MaxLanes = 8;
@@ -466,7 +473,7 @@ public sealed class FileTransferSession
                 while (off < f.Size)
                 {
                     int want = (int)Math.Min(XferLane.Chunk, f.Size - off);
-                    var buf = ArrayPool<byte>.Shared.Rent(XferLane.MaxPlain);
+                    var buf = _buffers.Rent();
                     try
                     {
                         int got = 0;
@@ -479,7 +486,7 @@ public sealed class FileTransferSession
                         XferLane.PutChunkHeader(buf, i, off);
                         await chunks.WriteAsync((buf, XferLane.ChunkHeader + want), ct).ConfigureAwait(false);
                     }
-                    catch { ArrayPool<byte>.Shared.Return(buf); throw; }
+                    catch { _buffers.Return(buf); throw; }
                     off += want;
                 }
             }
@@ -515,7 +522,7 @@ public sealed class FileTransferSession
                 _rate.Add(item.len - XferLane.ChunkHeader);
                 Interlocked.Add(ref _bytes, item.len - XferLane.ChunkHeader);
             }
-            finally { ArrayPool<byte>.Shared.Return(item.buf); }
+            finally { _buffers.Return(item.buf); }
         }
         await lane.WriteJsonAsync(new JsonObject { ["t"] = "end" }, ct).ConfigureAwait(false);
     }
