@@ -31,7 +31,8 @@ launch an app, or send a media key. A small Windows tray app, **DeskDeck Compani
 7. [Build from source](#build-from-source)
 8. [Project layout](#project-layout)
 9. [What is tested and what is not](#what-is-tested-and-what-is-not)
-10. [More documentation](#more-documentation)
+10. [Licence](#licence)
+11. [More documentation](#more-documentation)
 
 ---
 
@@ -264,6 +265,9 @@ release APK build and Android lint (warnings only); the Windows exe builds; all 
 **Not run:** a real phone or emulator, real Windows (key sending, mic mute, media session, DPAPI, tray, WebView2),
 USB cable and Bluetooth on real hardware, real Wi-Fi speed, and the Robolectric UI tests (written, but a 165 MB
 download was refused here). The full table is in [CHECKLIST.md](CHECKLIST.md).
+
+## Licence
+MIT. See [LICENSE](LICENSE). The bundled clock fonts keep their own SIL Open Font License (`android/third_party/fonts/`).
 
 ## More documentation
 * [docs/FEATURES.md](docs/FEATURES.md): every feature in detail.
