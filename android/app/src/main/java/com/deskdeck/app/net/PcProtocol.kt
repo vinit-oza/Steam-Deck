@@ -168,11 +168,16 @@ object PcProtocol {
     fun startSession(c: Connected, deviceId: String, psk: ByteArray, pingIntervalMs: Long = 5_000, idleTimeoutMs: Long = 15_000): PcSession =
         withWatchdog(c) { startInner(c, deviceId, psk, pingIntervalMs, idleTimeoutMs) }
 
-    private fun startInner(c: Connected, deviceId: String, psk: ByteArray, pingIntervalMs: Long, idleTimeoutMs: Long): PcSession {
+    /**
+     * Mutual proof of the pairing secret plus a fresh key exchange. [kind] is "hello" for the normal
+     * connection or "xfer_hello" for a file-transfer connection; [info] separates their keys.
+     */
+    internal fun authenticate(c: Connected, deviceId: String, psk: ByteArray, kind: String, info: String, extra: Map<String, String> = emptyMap()): SecureChannel {
         val eph = DdCrypto.newEphemeral()
         val hello = Wire.bytes(buildJsonObject {
-            put("t", "hello"); put("v", VERSION); put("deviceId", deviceId)
+            put("t", kind); put("v", VERSION); put("deviceId", deviceId)
             put("epk", Wire.enc(DdCrypto.publicSpki(eph))); put("n", Wire.enc(DdCrypto.random(16)))
+            extra.forEach { (k, v) -> put(k, v) }
         })
         Frames.write(c.output, hello)
         val replyBytes = Frames.read(c.input)
@@ -183,7 +188,11 @@ object PcProtocol {
             throw ProtocolError("bad_server", "This PC couldn't prove it's the one you paired with. Forget it and pair again.")
         Frames.write(c.output, Wire.bytes(buildJsonObject { put("t", "auth"); put("mac", Wire.enc(DdCrypto.hmac(psk, Wire.utf8("C"), th))) }))
         val z = DdCrypto.agree(eph.private, Wire.b64(reply, "epk"))
-        val chan = SecureChannel.forClient(DdCrypto.hkdf(z, psk, Wire.utf8("deskdeck-session-v1") + th, 64))
+        return SecureChannel.forClient(DdCrypto.hkdf(z, psk, Wire.utf8(info) + th, 64))
+    }
+
+    private fun startInner(c: Connected, deviceId: String, psk: ByteArray, pingIntervalMs: Long, idleTimeoutMs: Long): PcSession {
+        val chan = authenticate(c, deviceId, psk, "hello", "deskdeck-session-v1")
         val firstBytes = Frames.read(c.input)
         val ready = try {
             Wire.parse(chan.open(firstBytes))
@@ -209,6 +218,13 @@ class PcSession internal constructor(
 
     /** Called (on a background thread) when the PC asks to change a tile. Returns null if applied, else the reason it was refused. */
     @Volatile var onSetTile: ((page: Int, index: Int, tile: JsonObject) -> String?)? = null
+    /** Clipboard text from the PC (only sent after this phone turned clipboard sync on). */
+    @Volatile var onClipboard: ((String) -> Unit)? = null
+    /** The PC offers files: (offer id, file names and sizes, total bytes). */
+    @Volatile var onFileOffer: ((id: String, files: List<Pair<String, Long>>, total: Long) -> Unit)? = null
+    private val _stats = MutableStateFlow<PcStats?>(null)
+    /** PC performance numbers, while subscribed with [subscribeStats]. */
+    val stats: StateFlow<PcStats?> = _stats
     private val sendLock = Any()
     private val _apps = MutableStateFlow(initialApps)
     val apps: StateFlow<List<PcApp>> = _apps
@@ -257,6 +273,16 @@ class PcSession internal constructor(
                         if (id != null && jpeg != null && jpeg.size < 60_000) _art.value = id to jpeg
                     }
                     "unpaired" -> { unpairAck.complete(Unit); return "Unpaired" }
+                    "stats" -> _stats.value = PcStats.parse(m)
+                    "clip" -> Wire.str(m, "text")?.let { t -> runCatching { onClipboard?.invoke(t) } }
+                    "file_offer" -> {
+                        val id = Wire.str(m, "id") ?: continue
+                        val files = (m["files"] as? JsonArray).orEmpty().mapNotNull { f ->
+                            val o = f as? JsonObject ?: return@mapNotNull null
+                            (Wire.str(o, "name") ?: "file") to (Wire.str(o, "size")?.toLongOrNull() ?: 0L)
+                        }
+                        runCatching { onFileOffer?.invoke(id, files, Wire.str(m, "total")?.toLongOrNull() ?: files.sumOf { it.second }) }
+                    }
                     else -> Unit // pong and future message types
                 }
             }
@@ -285,6 +311,22 @@ class PcSession internal constructor(
             if (error != null) put("error", error)
         })
     }
+
+    /** Sends a small message without waiting for an answer. False if the connection is gone. */
+    fun post(m: JsonObject): Boolean = try { send(m); true } catch (e: IOException) { false }
+
+    fun subscribeStats(on: Boolean): Boolean {
+        if (!on) _stats.value = null
+        return post(buildJsonObject { put("t", "stats_sub"); put("on", on) })
+    }
+
+    fun setClipboardSync(on: Boolean) = post(buildJsonObject { put("t", "clip_sync"); put("on", on) })
+
+    fun sendClipboard(text: String) = post(buildJsonObject { put("t", "clip"); put("text", text) })
+
+    fun sendTextOnce(text: String) = post(buildJsonObject { put("t", "clip_once"); put("text", text) })
+
+    fun declineOffer(id: String, reason: String) = post(buildJsonObject { put("t", "file_offer_declined"); put("id", id); put("reason", reason) })
 
     /** Tells the PC the current layout so it can show and edit the phone's tiles. */
     fun sendLayout(layout: JsonObject): Boolean = try {

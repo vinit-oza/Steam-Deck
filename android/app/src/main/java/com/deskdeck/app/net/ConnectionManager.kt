@@ -16,6 +16,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -53,7 +54,22 @@ class ConnectionManager(
     private val layoutSync: LayoutSync? = null,
     /** Whether to try the USB cable (localhost) link first. */
     private val tryUsb: () -> Boolean = { true },
+    /** Saves files the PC sends. Null: files from the PC are declined. */
+    private val incomingFiles: IncomingFiles? = null,
 ) {
+    private val _stats = MutableStateFlow<PcStats?>(null)
+    /** PC performance numbers while the stats page is showing. */
+    val stats: StateFlow<PcStats?> = _stats.asStateFlow()
+    @Volatile private var statsPage = false
+    @Volatile private var foreground = true
+    @Volatile private var clipSync = false
+    /** Called (on a background thread) with clipboard text from the PC while clipboard sync is on. */
+    @Volatile var onRemoteClipboard: ((String) -> Unit)? = null
+    private val _transfers = MutableStateFlow<List<Transfer>>(emptyList())
+    /** Recent file transfers, newest first. */
+    val transfers: StateFlow<List<Transfer>> = _transfers.asStateFlow()
+    private val transferLock = Mutex()
+
     private val _status = MutableStateFlow<PcStatus>(PcStatus.NotPaired)
     val status: StateFlow<PcStatus> = _status.asStateFlow()
 
@@ -118,10 +134,16 @@ class ConnectionManager(
                     scope.launch(Dispatchers.IO) { sync.layouts.collect { s.sendLayout(it) } }
                 }
                 val liveWatcher = scope.launch { s.live.collect { _live.value = it } }
+                val statsWatcher = scope.launch { s.stats.collect { _stats.value = it } }
+                s.onClipboard = { t -> if (clipSync) onRemoteClipboard?.invoke(t) }
+                s.onFileOffer = { id, files, total -> scope.launch(Dispatchers.IO) { receiveOffer(s, id, files, total) } }
+                if (clipSync) s.setClipboardSync(true)
+                if (statsPage && foreground) s.subscribeStats(true)
                 val artWatcher = scope.launch { s.art.collect { _art.value = it } }
                 reason = s.run()
-                liveWatcher.cancel(); artWatcher.cancel()
+                liveWatcher.cancel(); artWatcher.cancel(); statsWatcher.cancel()
                 _live.value = null
+                _stats.value = null
                 appsWatcher.cancel()
                 layoutWatcher?.cancel()
                 session = null
@@ -167,6 +189,109 @@ class ConnectionManager(
         if (!lanAllowed && failures.isEmpty()) throw NeedsPermission("Allow local network access so DeskDeck can reach your PC over Wi-Fi, or connect a USB cable.")
         throw failures.firstOrNull() ?: IOException("No way to reach the PC")
     }
+
+    /** The stats page is showing (true) or not. The PC only measures while a phone looks at them. */
+    fun setStatsVisible(on: Boolean) { statsPage = on; updateStats() }
+
+    /** The app is in front (true) or minimised. */
+    fun setForeground(on: Boolean) { foreground = on; updateStats() }
+
+    private fun updateStats() { scope.launch(Dispatchers.IO) { session?.subscribeStats(statsPage && foreground) } }
+
+    /** Turns clipboard sync on or off for this connection and future ones. */
+    fun setClipboardSync(on: Boolean) {
+        clipSync = on
+        scope.launch(Dispatchers.IO) { session?.setClipboardSync(on) }
+    }
+
+    /** Sends phone clipboard text to the PC. False if sync is off, the text is too large, or the PC isn't connected. */
+    suspend fun sendClipboard(text: String): Boolean = withContext(Dispatchers.IO) {
+        val s = session
+        clipSync && s != null && text.isNotEmpty() && text.encodeToByteArray().size <= MAX_CLIPBOARD_BYTES && s.sendClipboard(text)
+    }
+
+    /** Puts text shared from another app on the PC's clipboard, once (sync doesn't need to be on). */
+    suspend fun sendTextToPc(text: String): Boolean = withContext(Dispatchers.IO) {
+        val s = session
+        s != null && text.isNotEmpty() && text.encodeToByteArray().size <= MAX_CLIPBOARD_BYTES && s.sendTextOnce(text)
+    }
+
+    /** Waits up to [ms] for a connection. */
+    suspend fun awaitConnected(ms: Long): Boolean = withTimeoutOrNull(ms) { status.first { it is PcStatus.Connected }; true } ?: false
+
+    /** Why files can't be sent right now, or null if they can (connected over Wi-Fi). */
+    fun fileTransferBlocker(): String? {
+        val s = session
+        return when {
+            s == null || _status.value !is PcStatus.Connected -> "Connect to your PC first."
+            s.transport != Transport.WIFI -> "File transfer works over Wi-Fi only. You're connected by ${s.transport.label}."
+            else -> null
+        }
+    }
+
+    /** Sends files to the PC in the background. Returns why it can't start, or null when started. */
+    fun sendFiles(files: List<OutgoingFile>): String? {
+        if (files.isEmpty()) return "No files chosen."
+        fileTransferBlocker()?.let { return it }
+        val s = session ?: return "Connect to your PC first."
+        val pc = store.load() ?: return "Not paired."
+        val id = java.util.UUID.randomUUID().toString().take(12)
+        val total = files.sumOf { it.size }
+        update(Transfer(id, false, files.first().name, 0, files.size, 0, total, 0.0, TransferState.RUNNING, "Starting…"))
+        scope.launch(Dispatchers.IO) {
+            transferLock.withLock {
+                try {
+                    FileTransfer.open(s.host, pc.port, pc.deviceId, pc.psk, "up").use { x -> FileTransfer.upload(x, files, ::update, id) }
+                } catch (e: Exception) {
+                    val last = _transfers.value.firstOrNull { it.id == id }
+                    update((last ?: Transfer(id, false, files.first().name, 0, files.size, 0, total, 0.0, TransferState.FAILED))
+                        .copy(state = TransferState.FAILED, detail = failure(e)))
+                }
+            }
+        }
+        return null
+    }
+
+    private suspend fun receiveOffer(s: PcSession, id: String, files: List<Pair<String, Long>>, total: Long) {
+        val sink = incomingFiles
+        val pc = store.load()
+        val first = files.firstOrNull()?.first ?: "Files"
+        val blocker = when {
+            sink == null || pc == null -> "This phone can't save files"
+            s.transport != Transport.WIFI -> "File transfer works over Wi-Fi only"
+            else -> null
+        }
+        if (blocker != null) {
+            s.declineOffer(id, "$blocker.")
+            update(Transfer(id, true, first, 0, files.size, 0, total, 0.0, TransferState.FAILED, "$blocker."))
+            return
+        }
+        update(Transfer(id, true, first, 0, files.size, 0, total, 0.0, TransferState.RUNNING, "Starting…"))
+        transferLock.withLock {
+            try {
+                FileTransfer.open(s.host, pc!!.port, pc.deviceId, pc.psk, "down", id).use { x -> FileTransfer.download(x, sink!!, ::update, id) }
+            } catch (e: Exception) {
+                val last = _transfers.value.firstOrNull { it.id == id }
+                update((last ?: Transfer(id, true, first, 0, files.size, 0, total, 0.0, TransferState.FAILED)).copy(state = TransferState.FAILED, detail = failure(e)))
+            }
+        }
+    }
+
+    private fun failure(e: Exception) = when (e) {
+        is ProtocolError -> e.message ?: "The PC stopped the transfer."
+        is java.net.SocketTimeoutException -> "The transfer stalled. Check the Wi-Fi."
+        is IOException -> e.message?.takeIf { it.isNotBlank() && !it.contains("Socket", true) && !it.contains("reset", true) } ?: "The connection dropped."
+        else -> e.message ?: "Transfer failed."
+    }
+
+    @Synchronized
+    private fun update(t: Transfer) {
+        _transfers.value = (listOf(t) + _transfers.value.filter { it.id != t.id }).take(20)
+    }
+
+    /** Removes finished transfers from the list. */
+    @Synchronized
+    fun clearFinishedTransfers() { _transfers.value = _transfers.value.filter { it.state == TransferState.RUNNING } }
 
     /** Remembers (or clears) the PC's Bluetooth address and reconnects. */
     fun setBluetooth(address: String?, name: String?) {
@@ -232,6 +357,7 @@ class ConnectionManager(
     }
 
     companion object {
+        const val MAX_CLIPBOARD_BYTES = 48 * 1024
         fun toWire(a: TileAction): JsonObject = when (a) {
             is PcHotkey -> buildJsonObject { put("kind", "hotkey"); put("combo", a.combo) }
             is PcLaunchApp -> buildJsonObject { put("kind", "launch"); put("appId", a.appId) }

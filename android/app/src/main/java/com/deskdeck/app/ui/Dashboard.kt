@@ -34,9 +34,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -93,8 +96,23 @@ import kotlinx.coroutines.launch
 /** A short message after a tap. */
 data class Feedback(val id: Long, val outcome: Outcome, val page: Int?, val tileIndex: Int?)
 
+/** Hooks for clipboard sync that need Android's clipboard (provided by the app). */
+interface ClipboardHooks {
+    val fromPc: kotlinx.coroutines.flow.StateFlow<String?>
+    fun setSync(on: Boolean)
+    suspend fun sendNow(): String?
+}
+
+/** Pager pages: 0 = PC stats (swipe right from Home to see it), 1 = Home, then the tile pages. */
+const val STATS_PAGE = 0
+const val HOME_PAGE = 1
+const val FIRST_TILE_PAGE = 2
+
 @Composable
-fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, display: DisplaySettingsRepository, requestLocalNetwork: () -> Unit) {
+fun DeskDeckRoot(
+    layouts: LayoutRepository, connection: ConnectionManager, display: DisplaySettingsRepository, requestLocalNetwork: () -> Unit,
+    clipboard: ClipboardHooks? = null, startPage: Int = HOME_PAGE,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val layout by layouts.layout.collectAsState()
@@ -105,6 +123,10 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
     var editingPage by rememberSaveable { mutableStateOf(-1) }
     var editingIndex by rememberSaveable { mutableStateOf(-1) }
     var showPc by rememberSaveable { mutableStateOf(false) }
+    var showFiles by rememberSaveable { mutableStateOf(false) }
+    var showClipboard by rememberSaveable { mutableStateOf(false) }
+    val stats by connection.stats.collectAsState()
+    val transfers by connection.transfers.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
     var pageDialog by remember { mutableStateOf<PageDialog?>(null) }
     var feedback by remember { mutableStateOf<Feedback?>(null) }
@@ -112,10 +134,13 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
     val live by connection.live.collectAsState()
     val artBytes by connection.art.collectAsState()
     val art = rememberArt(artBytes)
-    // Page 0 is Home (clock + media); tile pages follow.
-    val pager = rememberPagerState { layout.pageCount + 1 }
-    val onHome = pager.currentPage == 0
-    val currentPage = (pager.currentPage - 1).coerceIn(0, layout.pageCount - 1)
+    val pager = rememberPagerState(initialPage = startPage) { layout.pageCount + FIRST_TILE_PAGE }
+    val onHome = pager.currentPage == HOME_PAGE
+    val onTiles = pager.currentPage >= FIRST_TILE_PAGE
+    val currentPage = (pager.currentPage - FIRST_TILE_PAGE).coerceIn(0, layout.pageCount - 1)
+    // The PC only measures its stats while this page is on screen.
+    val statsShowing = pager.currentPage == STATS_PAGE
+    LaunchedEffect(statsShowing) { connection.setStatsVisible(statsShowing) }
 
     fun show(outcome: Outcome, page: Int?, tile: Int?) { feedback = Feedback(System.nanoTime(), outcome, page, tile) }
 
@@ -154,15 +179,19 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
             val landscape = maxWidth > maxHeight
             val grid = layout.grid.forOrientation(landscape)
             Column(Modifier.fillMaxSize()) {
-                TopBar(status, editMode, showTime = !onHome || !landscape, onStatus = { showPc = true }, onEdit = { editMode = !editMode })
-                AnimatedVisibility(editMode && !onHome, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
+                TopBar(
+                    status, editMode, showTime = !onHome || !landscape, onStatus = { showPc = true }, onEdit = { editMode = !editMode },
+                    clipboardOn = settings.clipboardSync, onClipboard = { showClipboard = true },
+                    transferring = transfers.any { it.state == com.deskdeck.app.net.TransferState.RUNNING }, onFiles = { showFiles = true },
+                )
+                AnimatedVisibility(editMode && onTiles, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
                     EditTools(
                         layout = layout,
                         page = currentPage,
                         onGrid = { pageDialog = PageDialog.Grid },
                         onAddPage = {
                             layouts.update { it.addPage("Page ${it.pageCount + 1}") }
-                            scope.launch { delay(80); pager.animateScrollToPage(layouts.layout.value.pageCount) }
+                            scope.launch { delay(80); pager.animateScrollToPage(layouts.layout.value.pageCount + FIRST_TILE_PAGE - 1) }
                         },
                         onRename = { pageDialog = PageDialog.Rename(currentPage) },
                         onDelete = { pageDialog = PageDialog.Delete(currentPage) },
@@ -171,9 +200,12 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
                 }
                 HorizontalPager(
                     pager, Modifier.weight(1f).fillMaxWidth().testTag("pager"), pageSpacing = 16.dp,
-                    key = { if (it == 0) "home" else layout.pages.getOrNull(it - 1)?.id ?: it },
+                    key = { when (it) { STATS_PAGE -> "stats"; HOME_PAGE -> "home"; else -> layout.pages.getOrNull(it - FIRST_TILE_PAGE)?.id ?: it } },
+                    beyondViewportPageCount = 0,
                 ) { p ->
-                    if (p == 0) {
+                    if (p == STATS_PAGE) {
+                        StatsPage(stats, pcAvailable, (status as? PcStatus.Connected)?.pcName, Modifier.fillMaxSize())
+                    } else if (p == HOME_PAGE) {
                         val pcName = (status as? PcStatus.Connected)?.pcName
                         val media: @Composable (Modifier) -> Unit = { m ->
                             MediaCard(live, art, pcName, pcAvailable, onMedia = { control(PcControl.Media(it)) }, onSeek = { control(PcControl.Seek(it), quiet = true) }, modifier = m)
@@ -206,8 +238,8 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
                             }
                         }
                     } else {
-                        val page = layout.pages.getOrNull(p - 1) ?: return@HorizontalPager
-                        TileGrid(p - 1, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize())
+                        val page = layout.pages.getOrNull(p - FIRST_TILE_PAGE) ?: return@HorizontalPager
+                        TileGrid(p - FIRST_TILE_PAGE, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize())
                     }
                 }
                 PageIndicator(layout, pager.currentPage, onSelect = { scope.launch { pager.animateScrollToPage(it) } })
@@ -254,6 +286,17 @@ fun DeskDeckRoot(layouts: LayoutRepository, connection: ConnectionManager, displ
     }
     if (showClockOptions) ClockOptionsDialog(settings, onChange = { n -> display.update { n } }, onClose = { showClockOptions = false })
     if (showPc) PcPanel(connection, status, requestLocalNetwork, onClose = { showPc = false })
+    if (showClipboard) {
+        val fromPc by (clipboard?.fromPc ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState()
+        ClipboardSheet(
+            on = settings.clipboardSync, connected = pcAvailable, fromPc = fromPc,
+            onToggle = { on -> clipboard?.setSync(on) ?: run { display.update { it.copy(clipboardSync = on) }; connection.setClipboardSync(on) } },
+            onSendNow = { clipboard?.sendNow() ?: "Not available here." },
+            onClose = { showClipboard = false },
+        )
+    }
+    if (showFiles) FilesSheet(transfers, if (pcAvailable) connection.fileTransferBlocker() else "Connect to your PC first.",
+        onSend = { connection.sendFiles(it) }, onClear = { connection.clearFinishedTransfers() }, onClose = { showFiles = false })
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
@@ -288,11 +331,11 @@ private fun EditTools(layout: DeckLayout, page: Int, onGrid: () -> Unit, onAddPa
 @Composable
 private fun PageIndicator(layout: DeckLayout, current: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        val name = if (current == 0) "Home" else layout.page(current - 1).name.ifBlank { "Page $current" }
+        val name = when (current) { STATS_PAGE -> "PC stats"; HOME_PAGE -> "Home"; else -> layout.page(current - FIRST_TILE_PAGE).name.ifBlank { "Page ${current - 1}" } }
         AnimatedContent(name, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "page-name") {
             Text(it, color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(end = 10.dp).testTag("page-name"))
         }
-        repeat(layout.pageCount + 1) { i ->
+        repeat(layout.pageCount + FIRST_TILE_PAGE) { i ->
             val w by animateDpAsState(if (i == current) 18.dp else 7.dp, spring(dampingRatio = 0.6f), label = "dot")
             Box(
                 Modifier.padding(horizontal = 3.dp).size(width = w, height = 7.dp).clip(RoundedCornerShape(50))
@@ -337,7 +380,10 @@ private fun RenameDialog(current: String, onSave: (String) -> Unit, onClose: () 
 }
 
 @Composable
-private fun TopBar(status: PcStatus, editMode: Boolean, showTime: Boolean, onStatus: () -> Unit, onEdit: () -> Unit) {
+private fun TopBar(
+    status: PcStatus, editMode: Boolean, showTime: Boolean, onStatus: () -> Unit, onEdit: () -> Unit,
+    clipboardOn: Boolean = false, onClipboard: () -> Unit = {}, transferring: Boolean = false, onFiles: () -> Unit = {},
+) {
     val quality = LocalGlassQuality.current
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (showTime) {
@@ -361,16 +407,26 @@ private fun TopBar(status: PcStatus, editMode: Boolean, showTime: Boolean, onSta
         }
         Spacer(Modifier.weight(0.01f).width(8.dp))
         PillButton(if (editMode) Icons.Rounded.Check else Icons.Rounded.Edit, if (editMode) "Done" else "Edit", onEdit, Modifier.testTag("edit-toggle"))
+        Spacer(Modifier.width(8.dp))
+        PillButton(
+            Icons.Rounded.ContentPaste, "Clipboard", onClipboard, Modifier.testTag("clipboard-button"),
+            iconTint = if (clipboardOn) Palette.yellow else Palette.text, badge = if (clipboardOn) Palette.green else null,
+        )
+        Spacer(Modifier.width(8.dp))
+        PillButton(Icons.Rounded.SwapVert, "Files", onFiles, Modifier.testTag("files-button"), iconTint = if (transferring) Palette.yellow else Palette.text, badge = if (transferring) Palette.yellow else null)
     }
 }
 
 @Composable
-fun PillButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun PillButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, iconTint: Color = Palette.text, badge: Color? = null) {
     Row(
         modifier.glass(Palette.glass, RoundedCornerShape(50), LocalGlassQuality.current, 0.6f).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Palette.text, modifier = Modifier.size(18.dp))
+        Box {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+            if (badge != null) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp).size(7.dp).clip(CircleShape).background(badge))
+        }
         Text(label, color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
     }
 }

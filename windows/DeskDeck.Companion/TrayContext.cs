@@ -17,6 +17,11 @@ internal sealed class TrayContext : ApplicationContext
     public BluetoothBridge? Bluetooth { get; private set; }
     public MediaController? Media { get; private set; }
     public PcStatusSource? Status { get; private set; }
+    public SystemStats? Stats { get; private set; }
+    public ClipboardSync? Clip { get; private set; }
+    public TransferList Transfers { get; } = new();
+    /// <summary>Files from phones are saved here (Downloads\DeskDeck).</summary>
+    public string IncomingDir { get; } = Path.Combine(KnownFolders.Downloads(), "DeskDeck");
     public NotifyIcon Tray => _tray;
     public string? ServerError { get; private set; }
     public ActivityLog Log { get; } = new();
@@ -27,6 +32,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly SynchronizationContext _ui;
     private MainForm? _form;
+    private bool _toldAboutTray;
+    private string? _balloonFolder;
 
     public TrayContext(bool startMinimized)
     {
@@ -38,6 +45,7 @@ internal sealed class TrayContext : ApplicationContext
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         menu.Items.Add("Open DeskDeck", null, (_, _) => ShowForm(0));
         menu.Items.Add("Edit shortcuts…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PageShortcuts));
+        menu.Items.Add("Send files to phone…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PageFiles));
         menu.Items.Add("Pair a phone…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PagePair));
         menu.Items.Add("Paired phones…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PagePhones));
         menu.Items.Add("Apps the phone can launch…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PageApps));
@@ -46,6 +54,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _tray = new NotifyIcon { Icon = MakeIcon(), Visible = true, ContextMenuStrip = menu, Text = "DeskDeck Companion" };
         _tray.DoubleClick += (_, _) => ShowForm(0);
+        _tray.BalloonTipClicked += (_, _) => { if (_balloonFolder != null) OpenFolder(_balloonFolder); };
 
         try
         {
@@ -53,7 +62,10 @@ internal sealed class TrayContext : ApplicationContext
             _ = Media.StartAsync();
             Status = new PcStatusSource(Media);
             Status.Changed += () => Post(() => _form?.RefreshAll());
-            Server = new DeckServer(Store, new WindowsExecutor(Store, Media, Status), Pairing, Log.Add, status: Status);
+            Stats = new SystemStats();
+            Server = new DeckServer(Store, new WindowsExecutor(Store, Media, Status), Pairing, Log.Add, status: Status,
+                stats: Stats, transfers: new TransferOptions { IncomingDir = IncomingDir });
+            Server.TransferChanged += u => Post(() => OnTransfer(u));
             Server.ConnectionsChanged += () => Post(UpdateStatus);
             Server.DevicePaired += (_, name) => Post(() =>
             {
@@ -64,6 +76,8 @@ internal sealed class TrayContext : ApplicationContext
             Server.LayoutChanged += _ => Post(() => _form?.RefreshShortcuts());
             Server.EditResult += (_, ok, err) => Post(() => _form?.ShowEditResult(ok, err));
             Server.Start();
+            Clip = new ClipboardSync(Server, () => Store.GetFlag("clipboard", true), Log.Add);
+            Clip.Post = (name, text) => Post(() => Clip.SetFromPhone(name, text));
             Usb = new AdbBridge(Store.Port);
             Usb.Changed += () => Post(() => _form?.RefreshAll());
             Usb.SetEnabled(Store.GetFlag("usb", false));
@@ -82,6 +96,44 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     public void Post(Action a) => _ui.Post(_ => a(), null);
+
+    private void OnTransfer(TransferUpdate u)
+    {
+        Transfers.Update(u);
+        if (u.State == "done" && u.Incoming)
+        {
+            _balloonFolder = IncomingDir;
+            _tray.ShowBalloonTip(4000, "DeskDeck", $"{u.Detail} from {u.DeviceName} in Downloads\\DeskDeck. Click to open.", ToolTipIcon.Info);
+        }
+        _form?.RefreshAll();
+    }
+
+    public static void OpenFolder(string dir, string? select = null)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var args = select != null && File.Exists(select) ? $"/select,\"{select}\"" : $"\"{dir}\"";
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", args) { UseShellExecute = true });
+        }
+        catch (Exception) { }
+    }
+
+    /// <summary>
+    /// The window (and its WebView2 browser processes, the biggest memory user) is closed, not hidden,
+    /// when it goes to the tray. It's rebuilt in about a second when opened again.
+    /// </summary>
+    public void WindowClosedToTray()
+    {
+        _form = null;
+        if (!_toldAboutTray)
+        {
+            _toldAboutTray = true;
+            _balloonFolder = null;
+            _tray.ShowBalloonTip(4000, "DeskDeck is still running", "Your phone stays connected. Right-click the tray icon and choose Exit to quit.", ToolTipIcon.Info);
+        }
+        Memory.Trim();
+    }
 
     public void Exit() => ExitThread();
 
@@ -120,6 +172,8 @@ internal sealed class TrayContext : ApplicationContext
         Usb?.Dispose();
         Bluetooth?.Dispose();
         Status?.Dispose();
+        Clip?.Dispose();
+        Stats?.Dispose();
         Media?.Dispose();
         Server?.DisposeAsync().AsTask().Wait(2000);
         base.ExitThreadCore();
@@ -156,9 +210,9 @@ internal sealed class TrayContext : ApplicationContext
             using var path = new GraphicsPath();
             path.AddArc(1, 1, 10, 10, 180, 90); path.AddArc(21, 1, 10, 10, 270, 90);
             path.AddArc(21, 21, 10, 10, 0, 90); path.AddArc(1, 21, 10, 10, 90, 90); path.CloseFigure();
-            using var bg = new LinearGradientBrush(new Rectangle(0, 0, 32, 32), Color.FromArgb(40, 70, 140), Color.FromArgb(20, 150, 160), 45f);
+            using var bg = new SolidBrush(Color.FromArgb(14, 14, 14));
             g.FillPath(bg, path);
-            using var tile = new SolidBrush(Color.FromArgb(230, 255, 255, 255));
+            using var tile = new SolidBrush(Color.FromArgb(250, 204, 21));
             for (int r = 0; r < 2; r++)
                 for (int c = 0; c < 3; c++)
                     g.FillRectangle(tile, 6 + c * 7, 10 + r * 8, 5, 5);
@@ -181,4 +235,59 @@ internal sealed class ActivityLog
         Changed?.Invoke();
     }
     public string[] Snapshot() { lock (_lines) return _lines.ToArray(); }
+}
+
+/// <summary>Latest state of recent file transfers, newest first, for the window.</summary>
+internal sealed class TransferList
+{
+    private readonly List<TransferUpdate> _items = [];
+    public void Update(TransferUpdate u)
+    {
+        lock (_items)
+        {
+            var i = _items.FindIndex(x => x.Id == u.Id);
+            // A per-file "saved" update carries the path; keep the last one so the window can show it.
+            if (i >= 0) { var keep = u.SavedPath ?? _items[i].SavedPath; _items.RemoveAt(i); u = u with { SavedPath = keep }; }
+            _items.Insert(0, u);
+            if (_items.Count > 20) _items.RemoveAt(_items.Count - 1);
+        }
+    }
+    public TransferUpdate[] Snapshot() { lock (_items) return _items.ToArray(); }
+}
+
+internal static class KnownFolders
+{
+    private static readonly Guid DownloadsId = new("374DE290-123F-4565-9164-39C4925E467B");
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath(in Guid id, uint flags, IntPtr token, out IntPtr path);
+
+    /// <summary>The user's Downloads folder, even when it was moved to another drive.</summary>
+    public static string Downloads()
+    {
+        try
+        {
+            if (SHGetKnownFolderPath(DownloadsId, 0, IntPtr.Zero, out var p) == 0)
+            {
+                try { return System.Runtime.InteropServices.Marshal.PtrToStringUni(p)!; }
+                finally { System.Runtime.InteropServices.Marshal.FreeCoTaskMem(p); }
+            }
+        }
+        catch (Exception) { }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
+}
+
+internal static class Memory
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
+
+    /// <summary>Gives memory back to Windows after the window closes.</summary>
+    public static void Trim()
+    {
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        try { SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, -1, -1); } catch (Exception) { }
+    }
 }

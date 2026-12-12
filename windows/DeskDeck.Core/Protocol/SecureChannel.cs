@@ -71,5 +71,38 @@ public sealed class SecureChannel : IDisposable
         return pt;
     }
 
+    /// <summary>Seals into <paramref name="dest"/> (needs plain.Length + 24 bytes). Returns the record length. No allocation.</summary>
+    public int Seal(ReadOnlySpan<byte> plain, Span<byte> dest)
+    {
+        lock (_sendLock)
+        {
+            ulong ctr = _sendCtr++;
+            BinaryPrimitives.WriteUInt64BigEndian(dest, ctr);
+            Span<byte> nonce = stackalloc byte[12];
+            nonce.Clear();
+            nonce[0] = _sendDir;
+            BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], ctr);
+            _send.Encrypt(nonce, plain, dest.Slice(8, plain.Length), dest.Slice(8 + plain.Length, 16), dest[..8]);
+            return 8 + plain.Length + 16;
+        }
+    }
+
+    /// <summary>Opens a record into <paramref name="dest"/>. Returns the plaintext length. Same ordering rules as <see cref="Open(byte[])"/>.</summary>
+    public int Open(ReadOnlySpan<byte> record, Span<byte> dest)
+    {
+        if (record.Length < 24) throw new ProtocolException("bad_record", "Record too short");
+        ulong ctr = BinaryPrimitives.ReadUInt64BigEndian(record);
+        if (ctr != _recvCtr) throw new ProtocolException("replay", "Out-of-order or replayed record");
+        int n = record.Length - 24;
+        Span<byte> nonce = stackalloc byte[12];
+        nonce.Clear();
+        nonce[0] = _recvDir;
+        BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], ctr);
+        try { _recv.Decrypt(nonce, record.Slice(8, n), record[^16..], dest[..n], record[..8]); }
+        catch (CryptographicException) { throw new ProtocolException("bad_record", "Record failed authentication"); }
+        _recvCtr++;
+        return n;
+    }
+
     public void Dispose() { _send.Dispose(); _recv.Dispose(); }
 }

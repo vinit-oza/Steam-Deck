@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.test.core.app.ApplicationProvider
 import com.deskdeck.app.data.LayoutRepository
 import com.deskdeck.app.model.PcHotkey
@@ -40,9 +41,9 @@ class DashboardTest {
         app.layouts.awaitWrites()
     }
 
-    /** Page 1 is Home (clock + media); the tiles start on the next page. */
+    /** Page 0 is PC stats, page 1 is Home (clock + media, shown first); the tiles start on page 2. */
     private fun goToTiles() {
-        compose.onNodeWithTag("page-dot-1").performClick()
+        compose.onNodeWithTag("page-dot-2").performClick()
         compose.waitForIdle()
     }
 
@@ -157,5 +158,31 @@ class DashboardTest {
         compose.onNodeWithTag("tile-2").performClick()
         compose.onNodeWithTag("editor-save").assertIsDisplayed()
         app.layouts.update { com.deskdeck.app.model.Defaults.layout() }
+    }
+
+    @Test fun statsPageIsLeftOfHome() {
+        compose.onNodeWithTag("media-card").assertIsDisplayed()
+        compose.onNodeWithTag("page-dot-0").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("stats-page").assertIsDisplayed()
+        compose.onNodeWithTag("page-name").assertTextEquals("PC stats")
+    }
+
+    @Test fun clipboardSyncIsOffUntilTurnedOn() {
+        assertEquals(false, app.display.settings.value.clipboardSync)
+        compose.onNodeWithTag("clipboard-button").performClick()
+        compose.onNodeWithTag("clipboard-sheet").assertIsDisplayed()
+        compose.onNodeWithTag("clipboard-switch").performClick()
+        compose.waitForIdle()
+        assertEquals(true, app.display.settings.value.clipboardSync)
+        compose.onNodeWithTag("clipboard-switch").performClick()
+        compose.waitForIdle()
+        assertEquals(false, app.display.settings.value.clipboardSync)
+    }
+
+    @Test fun filesNeedAConnectedPc() {
+        compose.onNodeWithTag("files-button").performClick()
+        compose.onNodeWithTag("files-sheet").assertIsDisplayed()
+        compose.onNodeWithText("Connect to your PC first.").assertIsDisplayed()
     }
 }

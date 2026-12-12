@@ -31,6 +31,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import java.io.File
+import com.deskdeck.app.net.IncomingFile
+import com.deskdeck.app.net.IncomingFiles
+import com.deskdeck.app.net.OutgoingFile
+import com.deskdeck.app.net.SavedFile
+import com.deskdeck.app.net.TransferState
+import java.security.MessageDigest
+
+class DirFiles(private val dir: File) : IncomingFiles {
+    override fun begin(name: String, size: Long): IncomingFile {
+        val f = File(dir, name.substringAfterLast('/'))
+        val out = f.outputStream().buffered(1 shl 20)
+        return object : IncomingFile {
+            override val output = out
+            override fun commit() = SavedFile(f.name, f.path)
+            override fun abort() { f.delete() }
+        }
+    }
+}
+
+class DiskFile(private val f: File, override val name: String = f.name) : OutgoingFile {
+    override val size get() = f.length()
+    override fun open() = f.inputStream()
+}
+
+fun sha(f: File) = MessageDigest.getInstance("SHA-256").let { md -> f.inputStream().use { i -> val b = ByteArray(1 shl 20); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }; md.digest().joinToString("") { "%02x".format(it) } }
 
 class MemoryStore : PairingStore {
     @Volatile var pc: PairedPc? = null
@@ -74,8 +99,9 @@ class InteropTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val layouts = MemoryLayouts()
         var usb = false
-        val cm = ConnectionManager(store, scope, "Interop phone", layoutSync = layouts, tryUsb = { usb })
         val dataDir = File(codeFile!!.parentFile, "data")
+        val phoneFiles = File(codeFile!!.parentFile, "phone-files").apply { mkdirs() }
+        val cm = ConnectionManager(store, scope, "Interop phone", layoutSync = layouts, tryUsb = { usb }, incomingFiles = DirFiles(phoneFiles))
         suspend fun waitFor(ms: Long = 15_000, p: (PcStatus) -> Boolean) = withTimeout(ms) { cm.status.first(p) }
 
         step("wrong code is refused")
@@ -150,6 +176,60 @@ class InteropTest {
         assertEquals("sent", cm.control(PcControl.Brightness(40)).status)
         assertEquals("sent", cm.control(PcControl.Seek(30.0)).status)
         assertEquals(listOf("volume 0.50", "brightness 40", "seek 30"), actions.takeLast(3))
+
+        step("stats page: PC numbers arrive only while the page is showing")
+        cm.setStatsVisible(true)
+        val st = withTimeout(10_000) { cm.stats.first { it != null } }!!
+        assertEquals("Test CPU", st.cpuName); assertEquals(23.5f, st.cpuLoad!!, 0.01f)
+        assertEquals(16L shl 30, st.ramTotal); assertEquals("Test GPU", st.gpus.single().name); assertEquals(1_250_000L, st.netDown)
+        cm.setStatsVisible(false)
+        withTimeout(5_000) { cm.stats.first { it == null } }
+
+        step("clipboard: nothing is shared until sync is on, then text goes both ways")
+        val clips = mutableListOf<String>()
+        cm.onRemoteClipboard = { synchronized(clips) { clips += it } }
+        assertEquals(false, cm.sendClipboard("too early"))
+        cm.setClipboardSync(true)
+        delay(500)
+        assertTrue(cm.sendClipboard("copied on phone ✓"))
+        withTimeout(10_000) { while (File(dataDir, "clips.log").takeIf { it.exists() }?.readText()?.contains("copied on phone ✓") != true) delay(100) }
+        host("clip copied on PC")
+        withTimeout(10_000) { while (synchronized(clips) { clips.isEmpty() }) delay(100) }
+        assertEquals(listOf("copied on PC"), clips)
+        cm.setClipboardSync(false)
+        delay(300)
+        host("clip ignored now")
+        delay(800)
+        assertEquals(1, clips.size)
+
+        step("files: phone sends a 300 MB file and a photo to the PC (speed is localhost, not Wi-Fi)")
+        val big = File(phoneFiles, "video.mp4").apply { java.io.RandomAccessFile(this, "rw").use { r -> val b = ByteArray(1 shl 20); java.util.Random(1).nextBytes(b); repeat(300) { r.write(b) } } }
+        val small = File(phoneFiles, "photo 1.jpg").apply { writeBytes(ByteArray(123_457) { (it * 31).toByte() }) }
+        assertTrue("refused over the cable", cm.sendFiles(listOf(DiskFile(small)))!!.contains("Wi-Fi only"))
+        usb = false
+        host("kick")
+        withTimeout(30_000) { cm.status.first { it is PcStatus.Connected && it.transport == Transport.WIFI } }
+        cm.setClipboardSync(false)
+        assertEquals(null, cm.sendFiles(listOf(DiskFile(big), DiskFile(small))))
+        val up = withTimeout(120_000) { cm.transfers.first { l -> l.firstOrNull()?.state?.let { it != TransferState.RUNNING } == true } }.first()
+        assertEquals(up.detail, TransferState.DONE, up.state)
+        val inDir = File(dataDir, "incoming")
+        assertEquals(sha(big), sha(File(inDir, "video.mp4")))
+        assertEquals(sha(small), sha(File(inDir, "photo 1.jpg")))
+        println("UPLOAD ${"%.0f".format(up.bytesPerSec / 1048576)} MB/s (${"%.2f".format(up.bytesPerSec * 8 / 1e9)} Gbps) over localhost")
+
+        step("files: PC sends two files; the phone fetches them over its own authenticated connection")
+        val pcDir = File(codeFile!!.parentFile, "pc-files").apply { mkdirs() }
+        val doc = File(pcDir, "report.pdf").apply { writeBytes(ByteArray(2_000_000) { (it % 251).toByte() }) }
+        val pic = File(pcDir, "screenshot.png").apply { writeBytes(ByteArray(70_000) { (it % 13).toByte() }) }
+        val before = cm.transfers.value.size
+        host("offer ${doc.path}|${pic.path}")
+        val down = withTimeout(60_000) { cm.transfers.first { l -> l.size > before && l.first().incoming && l.first().state != TransferState.RUNNING } }.first()
+        assertEquals(down.detail, TransferState.DONE, down.state)
+        assertEquals(listOf("report.pdf", "screenshot.png"), down.saved.map { it.name })
+        assertEquals(sha(doc), sha(File(phoneFiles, "report.pdf")))
+        assertEquals(sha(pic), sha(File(phoneFiles, "screenshot.png")))
+        withTimeout(10_000) { while (File(dataDir, "transfers.log").readLines().none { it.startsWith("out done") }) delay(100) }
 
         step("PC revokes the phone: live connection closes and reconnects are refused")
         host("revoke")

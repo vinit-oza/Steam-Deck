@@ -13,6 +13,8 @@ data class DisplaySettings(
     val showSky: Boolean = true,
     /** Ambient motion (drifting glow, sky, wiggle). Off = still screen for the oldest phones. */
     val motion: Boolean = true,
+    /** Share copied text with the PC (off until the user turns it on). */
+    val clipboardSync: Boolean = false,
 )
 
 class DisplaySettingsRepository(context: Context) {
@@ -24,11 +26,12 @@ class DisplaySettingsRepository(context: Context) {
         clockStyle = runCatching { ClockStyle.valueOf(prefs.getString("clockStyle", null) ?: "DIGITAL") }.getOrDefault(ClockStyle.DIGITAL),
         showSky = prefs.getBoolean("showSky", true),
         motion = prefs.getBoolean("motion", true),
+        clipboardSync = prefs.getBoolean("clipboardSync", false),
     )
 
     fun update(transform: (DisplaySettings) -> DisplaySettings) {
         val n = transform(_settings.value)
         _settings.value = n
-        prefs.edit().putString("clockStyle", n.clockStyle.name).putBoolean("showSky", n.showSky).putBoolean("motion", n.motion).apply()
+        prefs.edit().putString("clockStyle", n.clockStyle.name).putBoolean("showSky", n.showSky).putBoolean("motion", n.motion).putBoolean("clipboardSync", n.clipboardSync).apply()
     }
 }

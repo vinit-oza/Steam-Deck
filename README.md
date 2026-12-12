@@ -1,4 +1,4 @@
-# DeskDeck (version 1.4)
+# DeskDeck (version 1.5)
 
 Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
 page, up to 8 swipeable pages). Tiles can run
@@ -133,6 +133,49 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
 * If the active window runs as administrator, Windows blocks input from the companion (it never
   elevates). The phone shows "blocked" when the companion can detect that.
 * Ctrl+Alt+Delete and Win+L are refused: Windows reserves them.
+
+### PC stats page (1.5)
+Swipe right from Home (Home is still the first screen you see) to open **PC stats**: CPU load, clock
+speed and threads, RAM used, GPU load and video memory, free space on each drive, network speed and
+up time, with small history lines for CPU and GPU. The numbers come from the same Windows sources
+Task Manager uses. The PC only measures while a phone is showing this page, so it costs nothing the
+rest of the time. Temperatures aren't shown: Windows doesn't offer them without admin rights or extra
+drivers.
+
+### Clipboard sync (1.5)
+The **Clipboard** button next to Edit has an on/off switch (off until you turn it on).
+* PC → phone: copy text on the PC and it's ready to paste on the phone straight away, even while
+  DeskDeck is minimised.
+* Phone → PC: Android only lets an app read the clipboard while it's on screen, so text you copy
+  on the phone goes to the PC when you switch back to DeskDeck, or when you tap **Send phone
+  clipboard to PC**. You can also use Android's share menu → **Send to PC** on selected text.
+* Text only (up to 48 KB). Text that password managers mark as private on Windows is never sent.
+  The PC also has its own switch under Settings → Clipboard sync.
+
+### File transfer (1.5)
+The **Files** button next to Edit opens the transfer screen. Tap the big **+** to pick any files
+(photos, videos, PDFs, documents, anything); they're saved on the PC in **Downloads\DeskDeck**.
+From the PC, open **Send files** and drag files onto the window (or *Choose files*); they're saved
+on the phone in **Downloads/DeskDeck** (Android 8 and 9: in DeskDeck's own Download folder). You
+can also share files from any app with **Send to PC**.
+* Works when the phone is connected over **Wi-Fi** (not over the USB cable or Bluetooth).
+* Speed: files go straight from phone to PC over your own network, encrypted, with no cloud, no
+  size limit and no throttling. Each transfer uses its own connection with large blocks and no
+  waiting between them, and the phone keeps Wi-Fi in high-performance mode while it runs. The
+  real ceiling is your Wi-Fi: about 300–600 Mbps on a typical Wi-Fi 5 router, up to around
+  1 Gbps or more on Wi-Fi 6/6E/7 close to the router with a wired PC. Gigabit speeds are only
+  possible when both the router link and the phone support them.
+* Received files on Windows are tagged like downloads, so Windows warns before running a program
+  that came from the phone.
+
+### Memory use (1.5)
+* PC: closing the window now really closes it (DeskDeck keeps running in the tray), which ends the
+  window's WebView2 browser processes, usually the biggest part of DeskDeck's memory. It reopens in
+  about a second. Background garbage collection is turned off and memory is handed back to Windows
+  when the window closes. Stats are only measured while a phone shows them; the clipboard is only
+  read when a phone has sync on.
+* Phone: stats only flow while the stats page is on screen and the app is open; transfers stream
+  through fixed ~512 KB buffers whatever the file size; off-screen pages aren't kept in memory.
 
 ### Look (1.4)
 Both apps use one black glass theme. Black is the main colour; yellow and green are only small

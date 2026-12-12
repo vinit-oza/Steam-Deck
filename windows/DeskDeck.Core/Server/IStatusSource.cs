@@ -38,3 +38,22 @@ public sealed class ManualStatusSource : IStatusSource
         Changed?.Invoke();
     }
 }
+
+/// <summary>
+/// PC performance numbers for the phone's stats page. Only called while a phone shows that page.
+/// Shape: {"cpu":{"name","load","threads","mhz"}, "ram":{"used","total"}, "gpus":[{"name","load","memUsed","memTotal"}],
+/// "disks":[{"name","used","total"}], "net":{"down","up"} (bytes/s), "uptime" (s)}. Missing parts are left out.
+/// </summary>
+public interface IStatsSource
+{
+    JsonObject Snapshot();
+}
+
+/// <summary>Returns a fixed snapshot. Used by tests and the interop host.</summary>
+public sealed class ManualStatsSource : IStatsSource
+{
+    private int _calls;
+    public JsonObject Value { get; set; } = new();
+    public int Calls => Volatile.Read(ref _calls);
+    public JsonObject Snapshot() { Interlocked.Increment(ref _calls); return (JsonObject)Value.DeepClone(); }
+}

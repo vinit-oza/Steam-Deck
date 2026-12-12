@@ -18,8 +18,8 @@ namespace DeskDeck.Companion;
 /// </summary>
 internal sealed class MainForm : Form
 {
-    public const int PageHome = 0, PageShortcuts = 1, PagePair = 2, PagePhones = 3, PageApps = 4, PageSettings = 5;
-    private static readonly string[] PageIds = ["home", "shortcuts", "pair", "phones", "apps", "settings"];
+    public const int PageHome = 0, PageShortcuts = 1, PagePair = 2, PagePhones = 3, PageApps = 4, PageSettings = 5, PageFiles = 6;
+    private static readonly string[] PageIds = ["home", "shortcuts", "pair", "phones", "apps", "settings", "files"];
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunName = "DeskDeck Companion";
 
@@ -27,7 +27,7 @@ internal sealed class MainForm : Form
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0, 0, 0) };
     private readonly System.Windows.Forms.Timer _push = new() { Interval = 120 };
     private readonly System.Windows.Forms.Timer _expiry = new() { Interval = 1000 };
-    private bool _ready, _toldAboutTray;
+    private bool _ready;
     private string _page = "home";
     private string? _qrFor, _qrData;
 
@@ -74,7 +74,7 @@ internal sealed class MainForm : Form
             core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith("data:", StringComparison.Ordinal) && e.Uri != "about:blank") e.Cancel = true; };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.DownloadStarting += (_, e) => e.Cancel = true;
-            core.WebMessageReceived += (_, e) => OnWebMessage(e.WebMessageAsJson);
+            core.WebMessageReceived += (_, e) => OnWebMessage(e.WebMessageAsJson, DroppedPaths(e));
             core.NavigateToString(LoadPage());
         }
         catch (Exception e)
@@ -101,7 +101,21 @@ internal sealed class MainForm : Form
 
     // ---------- messages from the page ----------
 
-    private void OnWebMessage(string json)
+    /// <summary>Full paths of files dragged onto the window (WebView2 hands them over with the message).</summary>
+    private static List<string> DroppedPaths(CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        var paths = new List<string>();
+        try
+        {
+            var objs = e.AdditionalObjects;
+            if (objs == null) return paths;
+            foreach (var o in objs) if (o is CoreWebView2File f && !string.IsNullOrEmpty(f.Path)) paths.Add(f.Path);
+        }
+        catch (Exception) { }
+        return paths;
+    }
+
+    private void OnWebMessage(string json, List<string> dropped)
     {
         JsonObject m;
         try { m = JsonNode.Parse(json) as JsonObject ?? []; } catch (JsonException) { return; }
@@ -122,13 +136,24 @@ internal sealed class MainForm : Form
             case "removeApp": _ctx.Store.RemoveApp(S("id")); break;
             case "setFlag":
                 var name = S("name"); var on = B("value");
-                if (name is "closeToTray" or "usb" or "bluetooth") _ctx.Store.SetFlag(name, on);
+                if (name is "closeToTray" or "usb" or "bluetooth" or "clipboard") _ctx.Store.SetFlag(name, on);
                 if (name == "usb") _ctx.Usb?.SetEnabled(on);
                 if (name == "bluetooth") _ctx.Bluetooth?.SetEnabled(on);
                 Schedule();
                 break;
             case "setStartup": SetStartup(B("value")); Schedule(); break;
             case "saveTile": SaveTile(m); break;
+            case "dropFiles": OfferFiles(S("deviceId"), dropped); break;
+            case "chooseFiles":
+                using (var dlg = new OpenFileDialog { Multiselect = true, Title = "Choose files to send to your phone" })
+                    if (dlg.ShowDialog(this) == DialogResult.OK) OfferFiles(S("deviceId"), dlg.FileNames.ToList());
+                break;
+            case "openIncoming": TrayContext.OpenFolder(_ctx.IncomingDir); break;
+            case "showFile":
+                var path = S("path");
+                // Only reveal files DeskDeck itself saved.
+                if (path.StartsWith(_ctx.IncomingDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) TrayContext.OpenFolder(_ctx.IncomingDir, path);
+                break;
             case "media":
                 if (ActionParser.MediaNames.TryGetValue(S("key"), out var key)) RunAction(new MediaAction(key));
                 break;
@@ -141,6 +166,18 @@ internal sealed class MainForm : Form
                 if (bl is >= 0 and <= 100) RunAction(new BrightnessSetAction((int)bl));
                 break;
         }
+    }
+
+    private void OfferFiles(string deviceId, List<string> paths)
+    {
+        if (_ctx.Server == null || paths.Count == 0) return;
+        var conns = _ctx.Server.Connections;
+        if (string.IsNullOrEmpty(deviceId)) deviceId = conns.FirstOrDefault()?.DeviceId ?? "";
+        var dirs = paths.Count(Directory.Exists);
+        var id = _ctx.Server.OfferFiles(deviceId, paths, out var error);
+        if (id == null) _ctx.Log.Add("Files not sent: " + error);
+        else if (dirs > 0) _ctx.Log.Add($"Skipped {dirs} folder(s): send the files inside them instead");
+        Schedule();
     }
 
     private void RunAction(DeckAction a) => Task.Run(() =>
@@ -279,10 +316,17 @@ internal sealed class MainForm : Form
             {
                 ["closeToTray"] = _ctx.Store.GetFlag("closeToTray", true), ["startup"] = IsStartupEnabled(),
                 ["usb"] = _ctx.Store.GetFlag("usb", false), ["bluetooth"] = _ctx.Store.GetFlag("bluetooth", false),
+                ["clipboard"] = _ctx.Store.GetFlag("clipboard", true),
             },
             ["transports"] = new JsonObject { ["wifi"] = wifi, ["usb"] = usb, ["bluetooth"] = bt },
             ["layouts"] = layouts,
             ["live"] = live,
+            ["transfers"] = new JsonArray(_ctx.Transfers.Snapshot().Select(t => (JsonNode)new JsonObject
+            {
+                ["id"] = t.Id, ["device"] = t.DeviceName, ["incoming"] = t.Incoming, ["name"] = t.Name, ["index"] = t.Index, ["count"] = t.Count,
+                ["bytes"] = t.Bytes, ["total"] = t.Total, ["bps"] = t.BytesPerSecond, ["state"] = t.State, ["detail"] = t.Detail, ["path"] = t.SavedPath,
+            }).ToArray()),
+            ["incomingDir"] = _ctx.IncomingDir,
             ["log"] = new JsonArray(_ctx.Log.Snapshot().TakeLast(60).Select(s => (JsonNode)s).ToArray()),
         };
     }
@@ -293,20 +337,35 @@ internal sealed class MainForm : Form
     {
         if (e.CloseReason == CloseReason.UserClosing)
         {
-            e.Cancel = true;
-            if (_ctx.Store.GetFlag("closeToTray", true))
+            if (!_ctx.Store.GetFlag("closeToTray", true))
             {
-                Hide();
-                if (!_toldAboutTray)
-                {
-                    _toldAboutTray = true;
-                    _ctx.Tray.ShowBalloonTip(4000, "DeskDeck is still running", "Your phone stays connected. Right-click the tray icon and choose Exit to quit.", ToolTipIcon.Info);
-                }
+                e.Cancel = true;
+                BeginInvoke(_ctx.Exit);
+                return;
             }
-            else BeginInvoke(_ctx.Exit);
+            // Close for real: this ends WebView2's browser processes. TrayContext rebuilds the window when needed.
+            base.OnFormClosing(e);
             return;
         }
         base.OnFormClosing(e);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+        if (e.CloseReason == CloseReason.UserClosing) BeginInvoke(() => { Dispose(); _ctx.WindowClosedToTray(); });
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        // While minimised, ask WebView2 to keep as little in memory as it can.
+        try
+        {
+            if (_web.CoreWebView2 != null)
+                _web.CoreWebView2.MemoryUsageTargetLevel = WindowState == FormWindowState.Minimized ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal;
+        }
+        catch (Exception) { }
     }
 
     protected override void Dispose(bool disposing)

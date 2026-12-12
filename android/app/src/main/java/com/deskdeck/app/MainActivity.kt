@@ -26,6 +26,11 @@ class MainActivity : ComponentActivity() {
     private val app get() = application as DeskDeckApp
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var statusWatch: Job? = null
+    private val clipboardHooks = object : com.deskdeck.app.ui.ClipboardHooks {
+        override val fromPc get() = app.clipFromPc
+        override fun setSync(on: Boolean) = app.setClipboardSync(on)
+        override suspend fun sendNow() = app.pushPhoneClipboard(force = true)
+    }
 
     private val localNetworkRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         app.connection.retryNow()
@@ -44,7 +49,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalGlassQuality provides quality) {
                 DeskDeckTheme {
-                    DeskDeckRoot(app.layouts, app.connection, app.display, requestLocalNetwork = ::requestLocalNetwork)
+                    DeskDeckRoot(app.layouts, app.connection, app.display, requestLocalNetwork = ::requestLocalNetwork, clipboard = clipboardHooks)
                 }
             }
         }
@@ -70,6 +75,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         ConnectionService.userStopped = false
         app.connection.setActive(true)
+        app.connection.setForeground(true)
         // Once paired, a foreground service keeps the connection open when the app is minimised.
         statusWatch = app.appScope.launch {
             app.connection.status.collect { s ->
@@ -86,10 +92,17 @@ class MainActivity : ComponentActivity() {
         runCatching { cm.registerDefaultNetworkCallback(cb); networkCallback = cb }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Coming back to DeskDeck after copying something elsewhere: send it to the PC if sync is on.
+        if (hasFocus) app.appScope.launch { app.pushPhoneClipboard(force = false) }
+    }
+
     override fun onStop() {
         networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) } }
         networkCallback = null
         statusWatch?.cancel(); statusWatch = null
+        app.connection.setForeground(false)
         // Stay connected in the background while the service runs; otherwise pause as before.
         if (!ConnectionService.running) app.connection.setActive(false)
         super.onStop()

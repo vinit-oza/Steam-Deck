@@ -118,6 +118,16 @@ input[type=range]:disabled{opacity:.4}
 .tile.empty .ti{background:rgba(255,255,255,.05)}
 .where{position:absolute;top:12px;right:12px;font-size:10.5px;letter-spacing:.6px;color:var(--muted);font-weight:600}
 .notice{margin-top:14px;font-size:13px;min-height:20px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:220px;border-radius:var(--r);border:1.5px dashed rgba(250,204,21,.35);background:rgba(250,204,21,.03);text-align:center;padding:24px;transition:background .15s,border-color .15s}
+.drop > svg{width:34px;height:34px;color:var(--accent)} .drop b{font-size:16px} .drop span{color:var(--muted);font-size:13px}
+.drop.off{border-color:var(--line-2);background:rgba(255,255,255,.02)} .drop.off > svg{color:var(--faint)}
+body.dragging .drop:not(.off){background:rgba(250,204,21,.09);border-color:var(--accent)}
+.xfer{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)} .xfer:first-of-type{border-top:0}
+.xfer .ic{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:rgba(255,255,255,.05);color:var(--accent);flex:none} .xfer .ic svg{width:17px;height:17px}
+.xfer.done .ic{color:var(--ok)} .xfer.failed .ic{color:var(--faint)}
+.xfer .grow{flex:1;min-width:0} .xfer b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.xfer .s{font-size:12px;color:var(--muted);margin:2px 0 6px} .xfer .bar .track{height:3px} .xfer .fill{height:100%;background:var(--accent);border-radius:3px}
+.xfer.done .fill{background:var(--ok)}
 .notice.ok{color:var(--ok)} .notice.bad{color:var(--bad)}
 
 /* pair */
@@ -259,6 +269,10 @@ const P = {
   shield:'<path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.3 7.5 9.5 4.3-1.2 7.5-5 7.5-9.5V6z"/>',
   power:'<path d="M12 3v9M7.5 6.5a7 7 0 1 0 9 0"/>',
   disc:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+  files:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9.5 14.5 12 17l2.5-2.5"/>',
+  up:'<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down:'<path d="M12 5v14M6 13l6 6 6-6"/>',
+  folder:'<path d="M3 6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 const icon = (n, extra="") => { const p = P[n] || P.apps; const f = /class="f"/.test(p) && !/stroke/.test(p) ? "" : ""; return `<svg class="i ${extra}" viewBox="0 0 24 24">${p.replace(/class="f"/g,'style="fill:currentColor;stroke:none"')}</svg>`; };
 const TILE_ICON = {apps:"apps",web:"globe",video:"video",tv:"tv",headset:"headset",play_pause:"play",pause:"pause",skip_next:"next",skip_previous:"prev",stop:"stop",
@@ -269,7 +283,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const fmt = s => { s = Math.max(0, Math.floor(s||0)); return Math.floor(s/60) + ":" + String(s%60).padStart(2,"0"); };
 
 // ---------- navigation ----------
-const PAGES = [["home","Home","home"],["shortcuts","Shortcuts","keyboard"],["pair","Pair a phone","qr"],["phones","Paired phones","phone"],["apps","Apps","apps"],["settings","Settings","settings"]];
+const PAGES = [["home","Home","home"],["shortcuts","Shortcuts","keyboard"],["files","Send files","files"],["pair","Pair a phone","qr"],["phones","Paired phones","phone"],["apps","Apps","apps"],["settings","Settings","settings"]];
 function renderNav(){
   const n = (S && S.connections || []).length;
   document.getElementById("nav").innerHTML = PAGES.map(([id,label,ic]) =>
@@ -284,7 +298,7 @@ function render(){
   renderNav();
   const m = document.getElementById("main");
   const keep = m.scrollTop;
-  m.innerHTML = ({home:Home, shortcuts:Shortcuts, pair:Pair, phones:Phones, apps:Apps, settings:Settings}[page] || Home)();
+  m.innerHTML = ({home:Home, shortcuts:Shortcuts, files:Files, pair:Pair, phones:Phones, apps:Apps, settings:Settings}[page] || Home)();
   m.scrollTop = keep;
   bind[page] && bind[page]();
 }
@@ -514,15 +528,63 @@ bind.apps = () => {
   document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => send({cmd:"removeApp", id:b.dataset.rm}));
 };
 
+// ---------- files ----------
+const size = b => { b = b || 0; const u = ["B","KB","MB","GB","TB"]; let i = 0; while (b >= 1024 && i < u.length-1) { b /= 1024; i++; } return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + " " + u[i]; };
+const speed = bps => bps > 0 ? (bps * 8 >= 1e9 ? (bps * 8 / 1e9).toFixed(2) + " Gbps" : (bps * 8 / 1e6).toFixed(0) + " Mbps") + " · " + size(bps) + "/s" : "";
+let dropPhone = null;
+function Files(){
+  const phones = S.connections || [];
+  if (!phones.find(p => p.deviceId === dropPhone)) dropPhone = phones.length ? phones[0].deviceId : null;
+  const ph = phones.find(p => p.deviceId === dropPhone);
+  const wifi = ph && ph.transport === "Wi-Fi";
+  const tr = S.transfers || [];
+  const picker = phones.length > 1 ? `<div class="select"><select id="dropSel">${phones.map(p => `<option value="${esc(p.deviceId)}" ${p.deviceId===dropPhone?"selected":""}>${esc(p.name)}</option>`).join("")}</select>${icon("chev")}</div>` : "";
+  const zone = !ph ? `<div class="drop off">${icon("files")}<b>Connect your phone to send files</b><span>Files go straight to the phone over your Wi-Fi.</span></div>`
+    : !wifi ? `<div class="drop off">${icon("wifi")}<b>${esc(ph.name)} is connected by ${esc(ph.transport)}</b><span>File transfer works over Wi-Fi only. Connect the phone to the same Wi-Fi as this PC.</span></div>`
+    : `<div class="drop" id="drop">${icon("up")}<b>Drop files here to send them to ${esc(ph.name)}</b><span>Photos, videos, PDFs, documents, anything. Or</span><button class="btn primary" id="choose">${icon("plus")}Choose files</button></div>`;
+  return head("Send files", "Phone and PC swap files directly over your Wi-Fi, encrypted, with no cloud and no size limit.", picker) + zone + `
+  <div class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Transfers</h2><button class="btn ghost" id="openIn">${icon("folder")}Received files</button></div>
+    <div class="faint small" style="margin:6px 0 10px">Files from the phone are saved in ${esc(S.incomingDir || "Downloads\\DeskDeck")}.</div>
+    ${tr.length ? tr.map(t => {
+      const pct = t.total ? Math.min(100, Math.round(100 * t.bytes / t.total)) : (t.state === "done" ? 100 : 0);
+      const what = t.count > 1 ? `${esc(t.name)} <span class="faint">(${Math.min(t.index+1, t.count)} of ${t.count})</span>` : esc(t.name || "Files");
+      const line = t.state === "running" ? (t.detail ? esc(t.detail) : `${size(t.bytes)} of ${size(t.total)} · ${speed(t.bps)}`)
+        : t.state === "done" ? `${esc(t.detail || "Done")} · ${size(t.total)}${t.bps ? " · avg " + speed(t.bps).split(" · ")[0] : ""}` : `<span style="color:var(--bad)">${esc(t.detail || "Failed")}</span>`;
+      return `<div class="xfer ${t.state}"><div class="ic">${icon(t.incoming ? "down" : "up")}</div><div class="grow"><b>${what}</b>
+        <div class="s">${t.incoming ? "From" : "To"} ${esc(t.device)} · ${line}</div><div class="bar"><div class="track"><div class="fill" style="width:${pct}%"></div></div></div></div>
+        ${t.incoming && t.path && t.state !== "failed" ? `<button class="btn ghost" data-show="${esc(t.path)}">Show</button>` : ""}</div>`; }).join("")
+    : `<div class="empty">Nothing sent yet. On the phone, tap the files button next to Edit, then +.</div>`}
+  </div>`;
+}
+bind.files = () => {
+  const sel = document.getElementById("dropSel"); if (sel) sel.onchange = () => { dropPhone = sel.value; render(); };
+  const c = document.getElementById("choose"); if (c) c.onclick = () => send({cmd:"chooseFiles", deviceId:dropPhone});
+  document.getElementById("openIn").onclick = () => send({cmd:"openIncoming"});
+  document.querySelectorAll("[data-show]").forEach(b => b.onclick = () => send({cmd:"showFile", path:b.dataset.show}));
+};
+// Drag and drop anywhere in the window. WebView2 hands the dropped files' paths to the app with the message.
+let dragDepth = 0;
+const canDrop = () => (S && (S.connections || []).some(p => p.transport === "Wi-Fi"));
+window.addEventListener("dragenter", e => { if (!e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return; e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); if (page !== "files" && canDrop()) { page = "files"; send({cmd:"page", page}); render(); } });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (!files || !files.length || !canDrop()) return;
+  if (host && host.postMessageWithAdditionalObjects) host.postMessageWithAdditionalObjects({cmd:"dropFiles", deviceId:dropPhone}, files);
+});
+
 // ---------- settings ----------
 function Settings(){
   const s = S.settings, sw = (id, on) => `<button class="sw ${on?"on":""}" data-sw="${id}" role="switch" aria-checked="${on}"></button>`;
   return head("Settings", "") + `
   <div class="card"><h2>Window</h2>
-    <div class="set"><div><b>Keep running when I close the window</b><p>The close button hides DeskDeck to the tray so your phone stays connected. Use Exit DeskDeck to quit.</p></div>${sw("closeToTray", s.closeToTray)}</div>
+    <div class="set"><div><b>Keep running when I close the window</b><p>The close button closes the window but keeps DeskDeck in the tray, so your phone stays connected and the window uses no memory. Use Exit DeskDeck to quit.</p></div>${sw("closeToTray", s.closeToTray)}</div>
     <div class="set"><div><b>Start when I sign in to Windows</b><p>Starts minimised in the tray.</p></div>${sw("startup", s.startup)}</div>
   </div>
   <div class="card" style="margin-top:16px"><h2>Connections</h2>
+    <div class="set"><div><b>Clipboard sync</b><p>Lets phones that turn on clipboard sync (the clipboard button next to Edit) share copied text with this PC. Text that password managers mark as private is never sent.</p></div>${sw("clipboard", s.clipboard !== false)}</div>
     <div class="set"><div><b>USB cable</b><p>Phone: Developer options → USB debugging, plug in and allow this PC. PC: needs Android SDK Platform-Tools (adb). ${esc(S.transports.usb.text)}</p></div>${sw("usb", s.usb)}</div>
     <div class="set"><div><b>Bluetooth</b><p>Pair the phone in Windows Settings → Bluetooth & devices, then choose this PC in the phone app. ${esc(S.transports.bluetooth.text)}</p></div>${sw("bluetooth", s.bluetooth)}</div>
   </div>`;

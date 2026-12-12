@@ -1,4 +1,4 @@
-# DeskDeck 1.4: test it yourself
+# DeskDeck 1.5: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
@@ -106,6 +106,19 @@ Windows version you used.
 - [ ] N6. Tap **Disconnect** in the notification: the notification goes away and the PC shows the phone disconnected. Open DeskDeck: it reconnects and the notification comes back when you minimise.
 - [ ] N7. Phone → pill → **Forget this PC**: the notification disappears.
 
+## O. PC stats, clipboard and files (1.5)
+- [ ] O1. The app opens on Home. Swipe right: **PC stats** shows CPU %, RAM, GPU (name, %, VRAM), disks, network and up time; numbers change every 1–2 s and roughly match Task Manager.
+- [ ] O2. On a PC with two GPUs (laptop), both the load and the name are for the right GPU. Write down what you see if not.
+- [ ] O3. Swipe back to Home, then check Task Manager: DeskDeck Companion's CPU use drops to ~0 (stats stop when the page isn't showing).
+- [ ] O4. Clipboard → switch on. Copy text on the PC, long-press a text box on the phone → Paste: it's there (also with DeskDeck minimised).
+- [ ] O5. Copy text in another phone app, switch back to DeskDeck, press Ctrl+V on the PC: it's there. Copy a password from a Windows password manager: it does **not** reach the phone.
+- [ ] O6. Switch clipboard sync off: copying on either side no longer reaches the other.
+- [ ] O7. Files → **+** → pick 3 photos and a PDF: progress and speed show; they appear in Downloads\DeskDeck on the PC. Note the speed for a large video and your Wi-Fi type.
+- [ ] O8. On the PC, drag 2 files onto the DeskDeck window: the phone shows them arriving and they open from **Open …** and appear in the phone's Downloads/DeskDeck.
+- [ ] O9. In the phone's Gallery or Files app, share a picture → **Send to PC**: it arrives on the PC. Share selected text → **Send to PC**: it lands on the PC clipboard.
+- [ ] O10. Connect over the USB cable instead of Wi-Fi: Files says it needs Wi-Fi; nothing is sent.
+- [ ] O11. Close the DeskDeck window (X) and check Task Manager: the "msedgewebview2" processes under DeskDeck go away and memory drops; reopening from the tray works.
+
 ## F. Old hardware feel
 - [ ] F1. On your oldest phone, tap tiles quickly: each press reacts at once, no stutter when the message bar appears.
 - [ ] F2. Leave it on the desk for an hour on the charger: screen stays on, clock keeps the right time.
@@ -128,6 +141,10 @@ Windows version you used.
 | 1.3: Windows media session (YouTube/Spotify control), volume and brightness APIs, WebView2 window | **Untested**: needs real Windows |
 | 1.4: black/yellow/green theme on both apps, rendered (phone with Paparazzi: Home playing/no artwork/not connected/analog, tiles connected/offline; Windows in Chrome with sample data) | Looked right in the rendered previews; **not run** on a real phone or Windows |
 | 1.4: background connection service (foreground service, notification, Disconnect button). APK builds and lint passes; connection code unchanged and the interop test still passes | **Untested** on a real phone: needs N4–N7 |
+| 1.5: PC stats (only measured while subscribed), clipboard sync (only with phones that turned it on, size limit), file upload with unsafe names cleaned and duplicate names numbered, download of offered files once only, transfers refused without the normal connection: 11 new server tests | Passed |
+| 1.5: phone code vs. real server code: stats page on/off, clipboard both ways and off again, 300 MB + photo upload with matching SHA-256, PC sends two files to the phone with matching SHA-256, refused over the USB path | Passed. Upload measured 78 MB/s (0.65 Gbps) on localhost in this cloud machine, limited by its desktop Java encryption speed, not the protocol; the phone uses Android's hardware-accelerated crypto, so real speed depends on your Wi-Fi |
+| 1.5: stats page, Clipboard and Files screens, Windows Send files page, rendered as previews | Looked right; **not run** on a real phone or Windows |
+| 1.5: Windows stats readers (CPU times, memory, GPU performance counters, DXGI adapter names), clipboard listener, WebView2 drag and drop, window memory release | **Untested**: needs real Windows |
 | USB cable on real hardware (adb reverse) | **Untested** with a real phone; the phone side of it is the localhost path tested above |
 | Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
 | Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |

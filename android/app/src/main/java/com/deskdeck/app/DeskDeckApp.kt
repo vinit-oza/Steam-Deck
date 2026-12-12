@@ -13,11 +13,21 @@ import com.deskdeck.app.model.LayoutCodec
 import com.deskdeck.app.net.ConnectionManager
 import com.deskdeck.app.net.LayoutSync
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import java.io.File
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
+import android.os.Looper
+import com.deskdeck.app.files.DownloadsFiles
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class DeskDeckApp : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -46,7 +56,63 @@ class DeskDeckApp : Application() {
                 override val layouts = repo.layout.map { LayoutCodec.toJson(it) }
                 override fun applyTile(page: Int, index: Int, tile: JsonObject) = repo.applyFromPc(page, index, tile)
             },
+            incomingFiles = DownloadsFiles(this),
         )
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        val main = Handler(Looper.getMainLooper())
+        connection.onRemoteClipboard = { text ->
+            main.post {
+                lastClip = text
+                _clipFromPc.value = text
+                // Writing the clipboard is allowed from the background; only reading needs DeskDeck in front.
+                runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("From PC", text)) }
+            }
+        }
+        connection.setClipboardSync(display.settings.value.clipboardSync)
+        holdWifiDuringTransfers()
+    }
+
+    /** While a file transfer runs, keep Wi-Fi out of power-save so it stays at full speed. */
+    @Suppress("DEPRECATION")
+    private fun holdWifiDuringTransfers() {
+        val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java) ?: return
+        val mode = if (Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        val lock = runCatching { wifi.createWifiLock(mode, "DeskDeck:transfer").apply { setReferenceCounted(false) } }.getOrNull() ?: return
+        val cpu = getSystemService(android.os.PowerManager::class.java)?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "DeskDeck:transfer")?.apply { setReferenceCounted(false) }
+        appScope.launch {
+            connection.transfers.map { l -> l.any { it.state == com.deskdeck.app.net.TransferState.RUNNING } }.distinctUntilChanged().collect { busy ->
+                runCatching {
+                    if (busy) { lock.acquire(); cpu?.acquire(60 * 60 * 1000L) } else { if (lock.isHeld) lock.release(); if (cpu?.isHeld == true) cpu.release() }
+                }
+            }
+        }
+    }
+
+    @Volatile private var lastClip: String? = null
+    private val _clipFromPc = MutableStateFlow<String?>(null)
+    /** Last text the PC put on this phone's clipboard. */
+    val clipFromPc: StateFlow<String?> = _clipFromPc.asStateFlow()
+
+    fun setClipboardSync(on: Boolean) {
+        display.update { it.copy(clipboardSync = on) }
+        connection.setClipboardSync(on)
+    }
+
+    /**
+     * Sends the phone's clipboard text to the PC if it changed. Android only lets an app read the
+     * clipboard while it's in front, so this runs when DeskDeck gets focus (or from the button).
+     * Returns a short message for the button, or null when there was nothing to do.
+     */
+    suspend fun pushPhoneClipboard(force: Boolean): String? {
+        if (!display.settings.value.clipboardSync) return if (force) "Turn on clipboard sync first." else null
+        val clip = runCatching { getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull()
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (text.isNullOrEmpty()) return if (force) "The phone's clipboard has no text." else null
+        if (!force && text == lastClip) return null
+        if (text.encodeToByteArray().size > ConnectionManager.MAX_CLIPBOARD_BYTES) return "That text is too large to send (over 48 KB)."
+        val ok = connection.sendClipboard(text)
+        if (ok) lastClip = text
+        return if (ok) "Sent to the PC's clipboard." else if (force) "PC not connected." else null
     }
 
     /** Android 17+ asks the user before an app may talk to devices on the local network. */

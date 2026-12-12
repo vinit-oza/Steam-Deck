@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using DeskDeck.Core.Server;
 using System.Text.Json.Nodes;
 using DeskDeck.Core.Pairing;
 using DeskDeck.Core.Protocol;
@@ -61,6 +62,41 @@ public sealed class TestClient : IDisposable
         try { return Msg.Parse(_chan.Open(first)); }
         catch (ProtocolException) { return Msg.Parse(first); }
     }
+
+    /// <summary>Opens the file-transfer connection. Returns the stream and the first message (xfer_ready or an error).</summary>
+    public async Task<(XferStream? io, JsonObject first)> XferAsync(string deviceId, byte[] psk, string dir, string? offer = null)
+    {
+        using var eph = DdCrypto.NewEphemeral();
+        var helloObj = new JsonObject { ["t"] = "xfer_hello", ["v"] = 1, ["deviceId"] = deviceId, ["dir"] = dir, ["epk"] = Convert.ToBase64String(DdCrypto.PublicSpki(eph)), ["n"] = Convert.ToBase64String(DdCrypto.Random(16)) };
+        if (offer != null) helloObj["offer"] = offer;
+        var hello = Msg.Bytes(helloObj);
+        await Framing.WriteAsync(_s, hello, Ct);
+        var replyBytes = await Framing.ReadAsync(_s, Ct);
+        var reply = Msg.Parse(replyBytes);
+        if (Msg.Str(reply, "t") != "hello_reply") return (null, reply);
+        var th = DdCrypto.Sha256(hello, replyBytes);
+        await Framing.ReadAsync(_s, Ct); // server_auth
+        await Framing.WriteAsync(_s, Msg.Bytes(new JsonObject { ["t"] = "auth", ["mac"] = Convert.ToBase64String(DdCrypto.Hmac(psk, DdCrypto.Utf8("C"), th)) }), Ct);
+        var z = DdCrypto.Agree(eph, Msg.B64(reply, "epk"));
+        var keys = DdCrypto.Hkdf(z, psk, DdCrypto.Concat(DdCrypto.Utf8("deskdeck-xfer-v1"), th), 64);
+        var chan = new SecureChannel(keys[..32], keys[32..64], SecureChannel.DirClientToServer, SecureChannel.DirServerToClient);
+        var io = new XferStream(_s, chan);
+        try
+        {
+            await io.ReadAsync(Ct);
+            return (io, io.LastJson());
+        }
+        catch (ProtocolException)
+        {
+            return (null, new JsonObject { ["t"] = "error", ["code"] = "plain" });
+        }
+        catch (IOException)
+        {
+            return (null, new JsonObject { ["t"] = "error", ["code"] = "closed" });
+        }
+    }
+
+    public static CancellationToken Timeout => Ct;
 
     public byte[]? LastSentRecord { get; private set; }
 

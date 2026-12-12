@@ -305,3 +305,194 @@ public class LiveStatusTests
     }
 }
 
+
+public class FeatureTests : IAsyncLifetime
+{
+    private string _dir = null!;
+    private JsonDeckStore _store = null!;
+    private PairingManager _pairing = null!;
+    private ManualStatsSource _stats = null!;
+    private DeckServer _server = null!;
+    private string _incoming = null!;
+    private readonly List<string> _clips = [];
+    private readonly List<TransferUpdate> _updates = [];
+
+    public Task InitializeAsync()
+    {
+        _dir = Directory.CreateTempSubdirectory("ddf").FullName;
+        _incoming = Path.Combine(_dir, "in");
+        _store = new JsonDeckStore(Path.Combine(_dir, "config.json"), new PlainProtector(), "PC");
+        _pairing = new PairingManager();
+        _stats = new ManualStatsSource { Value = new JsonObject { ["cpu"] = new JsonObject { ["load"] = 12.5 } } };
+        _server = new DeckServer(_store, new RecordingExecutor(), _pairing, null, IPAddress.Loopback, 0, null, _stats, new TransferOptions { IncomingDir = _incoming, MinFreeBytes = 0 });
+        _server.ClipboardReceived += (_, _, t) => { lock (_clips) _clips.Add(t); };
+        _server.TransferChanged += u => { lock (_updates) _updates.Add(u); };
+        _server.Start();
+        return Task.CompletedTask;
+    }
+
+    public async Task DisposeAsync() { await _server.DisposeAsync(); try { Directory.Delete(_dir, true); } catch (IOException) { } }
+
+    private async Task<(string id, byte[] psk)> PairAsync()
+    {
+        using var p = await TestClient.ConnectAsync(_server.BoundPort);
+        var (id, key, _) = await p.PairAsync(_pairing.Start());
+        return (id!, key!);
+    }
+
+    private async Task<TestClient> SessionAsync(string id, byte[] psk)
+    {
+        var c = await TestClient.ConnectAsync(_server.BoundPort);
+        Assert.Equal("ready", Msg.Str(await c.SessionAsync(id, psk), "t"));
+        return c;
+    }
+
+    private static async Task<JsonObject> Next(TestClient c, string type)
+    {
+        while (true) { var m = await c.ReceiveAsync(); if (Msg.OptStr(m, "t") == type) return m; }
+    }
+
+    [Fact]
+    public async Task StatsAreOnlyMeasuredWhileAPhoneShowsThem()
+    {
+        var (id, psk) = await PairAsync();
+        using var c = await SessionAsync(id, psk);
+        await Task.Delay(DeckServer.StatsInterval * 2);
+        Assert.Equal(0, _stats.Calls);
+        await c.SendAsync(new JsonObject { ["t"] = "stats_sub", ["on"] = true });
+        var s1 = await Next(c, "stats");
+        Assert.Equal(12.5, s1["cpu"]!["load"]!.GetValue<double>());
+        await Next(c, "stats"); // and again on the timer
+        await c.SendAsync(new JsonObject { ["t"] = "stats_sub", ["on"] = false });
+        await Task.Delay(300);
+        var calls = _stats.Calls;
+        await Task.Delay(DeckServer.StatsInterval * 2);
+        Assert.Equal(calls, _stats.Calls);
+    }
+
+    [Fact]
+    public async Task ClipboardOnlySyncsWithPhonesThatTurnedItOn()
+    {
+        var (id, psk) = await PairAsync();
+        using var c = await SessionAsync(id, psk);
+        await c.SendAsync(new JsonObject { ["t"] = "clip", ["text"] = "ignored" });
+        Assert.Equal(0, await _server.SendClipboardAsync("pc text"));
+        await c.SendAsync(new JsonObject { ["t"] = "clip_sync", ["on"] = true });
+        await Task.Delay(200);
+        Assert.True(_server.AnyClipboardSubscribers);
+        Assert.Equal(1, await _server.SendClipboardAsync("pc text ✓"));
+        Assert.Equal("pc text ✓", Msg.Str(await Next(c, "clip"), "text"));
+        await c.SendAsync(new JsonObject { ["t"] = "clip", ["text"] = "from phone" });
+        await Task.Delay(300);
+        lock (_clips) Assert.Equal(["from phone"], _clips);
+        Assert.Equal(0, await _server.SendClipboardAsync(new string('x', DeckServer.MaxClipboardBytes + 1)));
+    }
+
+    private static async Task UploadAsync(XferStream io, params (string name, byte[] data)[] files)
+    {
+        var ct = TestClient.Timeout;
+        long total = files.Sum(f => (long)f.data.Length);
+        for (int i = 0; i < files.Length; i++)
+        {
+            await io.WriteJsonAsync(new JsonObject { ["t"] = "file", ["name"] = files[i].name, ["size"] = files[i].data.Length, ["index"] = i, ["count"] = files.Length, ["total"] = total }, ct);
+            for (int off = 0; off < files[i].data.Length; off += XferStream.Chunk)
+            {
+                int n = Math.Min(XferStream.Chunk, files[i].data.Length - off);
+                files[i].data.AsSpan(off, n).CopyTo(io.DataBuffer.Span);
+                await io.WriteDataAsync(n, ct);
+            }
+        }
+        await io.WriteJsonAsync(new JsonObject { ["t"] = "end" }, ct);
+    }
+
+    [Fact]
+    public async Task UploadedFilesAreSavedWithSafeNames()
+    {
+        var (id, psk) = await PairAsync();
+        using var ctl = await SessionAsync(id, psk);
+        var big = new byte[3 * 1024 * 1024 + 17];
+        Random.Shared.NextBytes(big);
+        using (var c = await TestClient.ConnectAsync(_server.BoundPort))
+        {
+            var (io, first) = await c.XferAsync(id, psk, "up");
+            Assert.Equal("xfer_ready", Msg.Str(first, "t"));
+            await UploadAsync(io!, ("../../evil.txt", "hi"u8.ToArray()), ("photo.jpg", big), ("empty.bin", []));
+            await io!.ReadAsync(TestClient.Timeout);
+            var done = io.LastJson();
+            Assert.Equal("done", Msg.Str(done, "t"));
+            Assert.Equal(["evil.txt", "photo.jpg", "empty.bin"], done["saved"]!.AsArray().Select(n => n!.GetValue<string>()));
+            io.Dispose();
+        }
+        Assert.Equal("hi"u8.ToArray(), File.ReadAllBytes(Path.Combine(_incoming, "evil.txt")));
+        Assert.Equal(big, File.ReadAllBytes(Path.Combine(_incoming, "photo.jpg")));
+        Assert.Empty(Directory.GetFiles(_dir, "*.txt", SearchOption.TopDirectoryOnly));
+        using (var c = await TestClient.ConnectAsync(_server.BoundPort))
+        {
+            var (io, _) = await c.XferAsync(id, psk, "up");
+            await UploadAsync(io!, ("evil.txt", "again"u8.ToArray()));
+            await io!.ReadAsync(TestClient.Timeout);
+            Assert.Equal("evil (2).txt", io.LastJson()["saved"]![0]!.GetValue<string>());
+            io.Dispose();
+        }
+        Assert.Empty(Directory.GetFiles(_incoming, "*.ddpart", SearchOption.AllDirectories));
+        lock (_updates) Assert.Contains(_updates, u => u.Incoming && u.State == "done");
+    }
+
+    [Fact]
+    public async Task TransfersNeedTheNormalConnectionToo()
+    {
+        var (id, psk) = await PairAsync();
+        using var c = await TestClient.ConnectAsync(_server.BoundPort);
+        var (io, first) = await c.XferAsync(id, psk, "up");
+        Assert.Null(io);
+    }
+
+    [Fact]
+    public async Task PhoneFetchesOfferedFilesOnce()
+    {
+        var (id, psk) = await PairAsync();
+        using var ctl = await SessionAsync(id, psk);
+        var src = Path.Combine(_dir, "report.pdf");
+        var data = new byte[1_300_000];
+        Random.Shared.NextBytes(data);
+        File.WriteAllBytes(src, data);
+        Assert.Null(_server.OfferFiles("nope", [src], out var err));
+        Assert.NotNull(err);
+        var offerId = _server.OfferFiles(id, [src], out _)!;
+        var offer = await Next(ctl, "file_offer");
+        Assert.Equal(offerId, Msg.Str(offer, "id"));
+        Assert.Equal("report.pdf", offer["files"]![0]!["name"]!.GetValue<string>());
+        using (var c = await TestClient.ConnectAsync(_server.BoundPort))
+        {
+            var (io, first) = await c.XferAsync(id, psk, "down", offerId);
+            Assert.Equal("xfer_ready", Msg.Str(first, "t"));
+            await io!.ReadAsync(TestClient.Timeout);
+            var hdr = io.LastJson();
+            Assert.Equal(data.Length, hdr["size"]!.GetValue<long>());
+            var got = new MemoryStream();
+            while (got.Length < data.Length) { Assert.Equal(XferStream.KindData, await io.ReadAsync(TestClient.Timeout)); got.Write(io.Last.Span); }
+            Assert.Equal(data, got.ToArray());
+            await io.ReadAsync(TestClient.Timeout);
+            Assert.Equal("end", Msg.Str(io.LastJson(), "t"));
+            await io.WriteJsonAsync(new JsonObject { ["t"] = "done" }, TestClient.Timeout);
+            await Task.Delay(300);
+            io.Dispose();
+        }
+        lock (_updates) Assert.Contains(_updates, u => !u.Incoming && u.State == "done");
+        using (var c = await TestClient.ConnectAsync(_server.BoundPort))
+        {
+            var (io, first) = await c.XferAsync(id, psk, "down", offerId);
+            Assert.Equal("error", Msg.Str(first, "t"));
+            Assert.Equal("no_offer", Msg.Str(first, "code"));
+        }
+    }
+
+    [Theory]
+    [InlineData("..\\..\\a.txt", "a.txt")]
+    [InlineData("CON.txt", "_CON.txt")]
+    [InlineData("we<ird>:name?.pdf", "we_ird__name_.pdf")]
+    [InlineData("   ", "file")]
+    [InlineData(".hidden", "hidden")]
+    [InlineData("trailing. . ", "trailing")]
+    public void FileNamesFromThePhoneAreCleaned(string raw, string clean) => Assert.Equal(clean, SafeNames.Clean(raw));
+}

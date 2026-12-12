@@ -15,7 +15,23 @@ store.AddApp("Notepad", "/nonexistent/notepad.exe");
 var exec = new LoggingExecutor(Path.Combine(dir, "actions.log"));
 var pairing = new PairingManager();
 var status = new ManualStatusSource();
-await using var server = new DeckServer(store, exec, pairing, l => Console.WriteLine("LOG " + l), IPAddress.Loopback, port, status);
+var stats = new ManualStatsSource
+{
+    Value = new System.Text.Json.Nodes.JsonObject
+    {
+        ["cpu"] = new System.Text.Json.Nodes.JsonObject { ["name"] = "Test CPU", ["load"] = 23.5, ["threads"] = 16, ["mhz"] = 4200 },
+        ["ram"] = new System.Text.Json.Nodes.JsonObject { ["used"] = 8L << 30, ["total"] = 16L << 30 },
+        ["gpus"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["name"] = "Test GPU", ["load"] = 41.0, ["memUsed"] = 2L << 30, ["memTotal"] = 8L << 30 }),
+        ["disks"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["name"] = "C:", ["used"] = 300L << 30, ["total"] = 1000L << 30 }),
+        ["net"] = new System.Text.Json.Nodes.JsonObject { ["down"] = 1_250_000, ["up"] = 50_000 },
+        ["uptime"] = 3600,
+    },
+};
+var incoming = Path.Combine(dir, "incoming");
+await using var server = new DeckServer(store, exec, pairing, l => Console.WriteLine("LOG " + l), IPAddress.Loopback, port, status,
+    stats, new TransferOptions { IncomingDir = incoming, MinFreeBytes = 0 });
+server.ClipboardReceived += (_, _, text) => File.AppendAllText(Path.Combine(dir, "clips.log"), text + "\n");
+server.TransferChanged += u => { if (u.State != "running") File.AppendAllText(Path.Combine(dir, "transfers.log"), $"{(u.Incoming ? "in" : "out")} {u.State} {u.Bytes} {u.BytesPerSecond:0} {u.Detail}\n"); };
 server.LayoutChanged += id => File.WriteAllText(Path.Combine(dir, "layout.json"), server.GetLayout(id)?.ToJsonString() ?? "");
 server.EditResult += (id, ok, err) => File.AppendAllText(Path.Combine(dir, "edits.log"), (ok ? "ok" : "error " + err) + "\n");
 server.Start();
@@ -25,7 +41,19 @@ Console.WriteLine($"READY {server.BoundPort}");
 string? line;
 while ((line = Console.ReadLine()) != null)
 {
-    switch (line.Trim())
+    var cmd = line.Trim();
+    if (cmd.StartsWith("clip "))
+    {
+        Console.WriteLine("CLIP " + await server.SendClipboardAsync(cmd[5..]));
+        continue;
+    }
+    if (cmd.StartsWith("offer "))
+    {
+        foreach (var c in server.Connections) server.OfferFiles(c.DeviceId, cmd[6..].Split('|'), out _);
+        Console.WriteLine("OFFERED");
+        continue;
+    }
+    switch (cmd)
     {
         case "pair": File.WriteAllText(codeFile, pairing.Start()); break;
         case "media":
