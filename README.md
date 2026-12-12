@@ -1,4 +1,4 @@
-# DeskDeck (version 1.3)
+# DeskDeck (version 1.4)
 
 Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
 page, up to 8 swipeable pages). Tiles can run
@@ -98,7 +98,7 @@ says how to install it; the phone connection keeps working from the tray either 
 DeskDeck → **Shortcuts**. While the phone is connected you see its pages and tiles. Click a tile
 (or an empty one) to choose: PC keyboard shortcut (click the box and press the keys; tick *Add
 Windows key* for Win combos), website, PC app (from your allowed list, with *Add app…* right
-there), media key, mic mute, or a phone link. Pick a name, icon and colour and **Save to phone**.
+there), media key, mic mute, or a phone link. Pick a name and icon and **Save to phone**.
 The phone checks the tile with the same rules as its own editor and saves it; the PC shows *Saved
 on the phone* or the reason it was refused (for example *Win+L is reserved by Windows*). Phone apps
 can only be chosen on the phone. Grid size and pages are set on the phone.
@@ -114,7 +114,7 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
 * Tapping an **empty tile** opens the editor straight away, even outside Edit mode.
 
 ## Use
-* **Edit** (top right) → tap any tile. Choose what it does, name, icon, colour, position, or *Clear
+* **Edit** (top right) → tap any tile. Choose what it does, name, icon, position, or *Clear
   this tile*. **Done** to leave Edit mode.
 * Phone tile types: *Phone app* (any app with a launcher icon), *Phone link* (https, mailto:, tel:,
   geo:, or an app's own link; file/content/intent/javascript links are refused).
@@ -133,6 +133,22 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
 * If the active window runs as administrator, Windows blocks input from the companion (it never
   elevates). The phone shows "blocked" when the companion can detect that.
 * Ctrl+Alt+Delete and Win+L are refused: Windows reserves them.
+
+### Look (1.4)
+Both apps use one black glass theme. Black is the main colour; yellow and green are only small
+accents: yellow marks PC tiles, active controls and the play button; green marks phone tiles and
+"connected". Warnings are yellow. Tiles no longer have their own colours (older layouts keep the
+stored value, it just isn't shown).
+
+### Staying connected when minimised (1.4)
+Once paired, the phone keeps the PC connection open when you minimise DeskDeck or the screen turns
+off. Android only allows that from a *foreground service*, so a quiet notification shows
+"Connected to <PC>" while it runs. Its **Disconnect** button stops the background connection until
+you open DeskDeck again. On Android 13+ the app asks once to show notifications; if you say no,
+the connection still stays up, you just don't see the notification. If Android kills the app
+(rare, or after a battery-saver setting), opening DeskDeck reconnects. On battery, Android's Doze
+can still pause the network after a while with the screen off; a desk clock on its charger isn't
+affected. Forgetting the PC stops the service.
 
 ### Connection states
 `not paired` → `Pairing…` → `Connecting…` → `connected` (green). If the PC goes away it shows

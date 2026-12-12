@@ -71,7 +71,6 @@ import com.deskdeck.app.model.PcMicToggle
 import com.deskdeck.app.model.PcOpenUrl
 import com.deskdeck.app.model.Tile
 import com.deskdeck.app.model.TileAction
-import com.deskdeck.app.model.TileColor
 import com.deskdeck.app.net.PcStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -97,7 +96,7 @@ private fun kindOf(a: TileAction?) = when (a) {
 fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismiss: () -> Unit, onSave: (Int, Tile) -> Unit) {
     var label by remember { mutableStateOf(tile.label) }
     var icon by remember { mutableStateOf(tile.icon) }
-    var color by remember { mutableStateOf(tile.color) }
+    val color = tile.color // kept for older layouts; tiles all share one look now
     var position by remember { mutableStateOf(index) }
     var kind by remember { mutableStateOf(kindOf(tile.action)) }
     var phoneApp by remember { mutableStateOf(tile.action as? OpenPhoneApp) }
@@ -145,7 +144,7 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF0D1526)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0A0A0A)) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -233,20 +232,10 @@ fun TileEditor(tile: Tile, index: Int, tileCount: Int, status: PcStatus, onDismi
                             TileIcons.all.forEach { (k, v) ->
                                 Box(
                                     Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-                                        .background(if (k == icon) Color(color.argb).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.06f))
+                                        .background(if (k == icon) Palette.yellow.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
                                         .clickable { icon = k },
                                     contentAlignment = Alignment.Center,
                                 ) { Icon(v, contentDescription = k, tint = Palette.text) }
-                            }
-                        }
-                        Section("Colour")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            TileColor.entries.forEach { c ->
-                                Box(
-                                    Modifier.size(38.dp).clip(CircleShape).background(Color(c.argb))
-                                        .then(if (c == color) Modifier.border(3.dp, Color.White, CircleShape) else Modifier)
-                                        .clickable { color = c },
-                                )
                             }
                         }
                     }
@@ -289,7 +278,7 @@ fun AppPicker(onDismiss: () -> Unit, onPick: (LaunchableApp) -> Unit) {
     val apps by produceState<List<LaunchableApp>?>(null) { value = withContext(Dispatchers.IO) { InstalledApps.list(context) } }
     var query by remember { mutableStateOf("") }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF0D1526)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0A0A0A)) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) { Text("Back") }

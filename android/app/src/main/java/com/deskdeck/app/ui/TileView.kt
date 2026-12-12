@@ -79,7 +79,8 @@ fun TileView(
 ) {
     val quality = LocalGlassQuality.current
     val shape = RoundedCornerShape(22.dp)
-    val tint = Color(tile.color.argb)
+    // One look for every tile: black glass, with a small yellow (PC) or green (phone) accent.
+    val tint = when { tile.action == null -> Palette.neutral; tile.action.runsOnPc -> Palette.yellow; else -> Palette.green }
     val scope = rememberCoroutineScope()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -127,13 +128,13 @@ fun TileView(
                         androidx.compose.ui.geometry.CornerRadius(22.dp.toPx()), style = Stroke(w))
                 }
             }
-            .glass(if (action == null) Palette.neutral else tint, shape, quality, strength = if (action == null) 0.4f else 1f)
+            .glass(Palette.glass, shape, quality, strength = if (action == null) 0.5f else 1f)
             .drawWithContent {
                 drawContent()
                 val s = sweep.value
                 if (s > -1f && s < 2f) {
                     val x = s * size.width
-                    drawRect(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.28f), Color.Transparent), Offset(x - size.width * 0.35f, 0f), Offset(x + size.width * 0.35f, size.height)))
+                    drawRect(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.14f), Color.Transparent), Offset(x - size.width * 0.35f, 0f), Offset(x + size.width * 0.35f, size.height)))
                 }
             }
             .clickable(interactionSource = interaction, indication = null) {
@@ -153,10 +154,10 @@ fun TileView(
             Box(
                 Modifier.size(if (compact) 34.dp else 46.dp).graphicsLayer { scaleX = iconPop.value; scaleY = iconPop.value }
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(tint.copy(alpha = if (action == null) 0.18f else 0.6f), tint.copy(alpha = if (action == null) 0.08f else 0.25f)))),
+                    .background(tint.copy(alpha = if (action == null) 0.08f else 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(if (action == null) Icons.Rounded.Add else TileIcons.get(tile.icon), contentDescription = null, tint = Palette.text, modifier = Modifier.size(if (compact) 20.dp else 26.dp))
+                Icon(if (action == null) Icons.Rounded.Add else TileIcons.get(tile.icon), contentDescription = null, tint = if (action == null) Palette.textDim else tint, modifier = Modifier.size(if (compact) 20.dp else 26.dp))
             }
             Spacer(Modifier.weight(1f))
             Text(title, color = if (action == null) Palette.textDim else Palette.text, fontSize = if (compact) 14.sp else 17.sp, lineHeight = if (compact) 16.sp else 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

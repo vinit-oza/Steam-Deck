@@ -113,7 +113,7 @@ fun PcPanel(connection: ConnectionManager, status: PcStatus, requestLocalNetwork
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF0D1526)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF0A0A0A)) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onClose) { Text("Back") }

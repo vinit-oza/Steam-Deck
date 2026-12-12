@@ -78,8 +78,8 @@ import com.deskdeck.app.net.NowPlaying
 import com.deskdeck.app.net.PcLive
 import kotlinx.coroutines.delay
 
-private val Cream = Color(0xFFFFE3D6)
-private val CreamInk = Color(0xFF3A1E14)
+private val Cream = Palette.yellow
+private val CreamInk = Palette.onAccent
 
 /** Decodes the PC's album art once per track. */
 @Composable
@@ -104,14 +104,14 @@ fun MediaCard(
     val media = live?.media
     val shape = RoundedCornerShape(28.dp)
     Box(
-        modifier.clip(shape).background(Color(0xFF1B1F2A)).border(1.dp, Color.White.copy(alpha = 0.10f), shape).testTag("media-card"),
+        modifier.clip(shape).background(Color(0xFF101010)).border(1.dp, Color.White.copy(alpha = 0.10f), shape).testTag("media-card"),
     ) {
         Crossfade(art, animationSpec = tween(600), label = "art") { a ->
             if (a != null) Image(a, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF3B3350), Color(0xFF1F2B3A), Color(0xFF2A2230)))))
+            else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF1C1C1C), Color(0xFF0E0E0E), Color(0xFF161616)))))
         }
         // Darken for legibility, warmer at the bottom where the controls are.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color(0x66402A22), Color.Black.copy(alpha = 0.62f)))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color(0x66000000), Color.Black.copy(alpha = 0.62f)))))
 
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp)) {
             val compact = maxHeight < 230.dp
@@ -122,13 +122,13 @@ fun MediaCard(
                     }
                     Spacer(Modifier.weight(1f))
                     Row(
-                        Modifier.clip(RoundedCornerShape(50)).background(Cream).padding(horizontal = 12.dp, vertical = 6.dp),
+                        Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Rounded.Computer, null, tint = CreamInk, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Computer, null, tint = Palette.yellow, modifier = Modifier.size(16.dp))
                         Text(
                             listOfNotNull(pcName, media?.app?.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "PC" },
-                            color = CreamInk, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = Palette.text, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -230,7 +230,7 @@ fun PcControlsCard(
 ) {
     val quality = LocalGlassQuality.current
     Column(
-        modifier.glass(Color(0xFF7DD3FC), RoundedCornerShape(24.dp), quality, 0.5f).padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier.glass(Palette.glass, RoundedCornerShape(24.dp), quality, 0.5f).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceEvenly,
     ) {
         val vol = live?.volume
@@ -283,7 +283,7 @@ private fun ControlRow(
         } else {
             ThinSlider(
                 value = shown, onValueChange = { local = it; send(it, false) }, onValueChangeFinished = { local?.let { send(it, true) } },
-                enabled = enabled, active = Color(0xFF7DD3FC), modifier = Modifier.weight(1f).padding(horizontal = 8.dp).testTag("$tag-slider"),
+                enabled = enabled, active = Palette.yellow, modifier = Modifier.weight(1f).padding(horizontal = 8.dp).testTag("$tag-slider"),
             )
         }
         SmallButton(true, enabled, "$tag-up") { val v = (shown + steps).coerceAtMost(1f); local = v; send(v, true) }

@@ -71,15 +71,15 @@ fun SkyScene(now: LocalDateTime, motion: Boolean, modifier: Modifier = Modifier)
             when (phase) {
                 SkyPhase.DAY -> {
                     val c = sunCenter(dayFrac)
-                    drawSun(c, size.minDimension * 0.2f, t, Color(0xFFFFE08A), Color(0xFFFFC53D))
+                    drawSun(c, size.minDimension * 0.2f, t, Color(0xFFFDE68A), Palette.yellow)
                     drawCloud(Offset(((t * 1.0f + 0.1f) % 1.3f - 0.15f) * size.width, size.height * 0.62f), size.minDimension * 0.17f, 0.75f)
                     drawCloud(Offset(((t * 0.6f + 0.65f) % 1.3f - 0.15f) * size.width, size.height * 0.36f), size.minDimension * 0.12f, 0.5f)
                 }
                 SkyPhase.DAWN, SkyPhase.DUSK -> {
                     val x = if (phase == SkyPhase.DAWN) 0.22f else 0.78f
                     val c = Offset(size.width * x, size.height * 0.88f)
-                    drawSun(c, size.minDimension * 0.26f, t, Color(0xFFFFB16B), Color(0xFFFF7A59))
-                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0x55FF7A59)), startY = size.height * 0.6f))
+                    drawSun(c, size.minDimension * 0.26f, t, Color(0xFFFDE68A), Color(0xFFEAB308))
+                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.yellow.copy(alpha = 0.10f)), startY = size.height * 0.6f))
                 }
                 SkyPhase.NIGHT -> {
                     stars.forEachIndexed { i, (sx, sy, seed) ->
@@ -98,10 +98,11 @@ fun SkyScene(now: LocalDateTime, motion: Boolean, modifier: Modifier = Modifier)
 }
 
 private fun skyColors(p: SkyPhase) = when (p) {
-    SkyPhase.DAY -> listOf(Color(0xCC2B7FD8), Color(0x9945B3E8), Color(0x6697E0F5))
-    SkyPhase.DAWN -> listOf(Color(0xCC3B3C8F), Color(0xAAB565A7), Color(0x99FFB37A))
-    SkyPhase.DUSK -> listOf(Color(0xCC2D2A6E), Color(0xAAC0508A), Color(0x99FF8A5C))
-    SkyPhase.NIGHT -> listOf(Color(0xDD070B1E), Color(0xBB12204A), Color(0x99203466))
+    // Black glass skies; only the sun brings a touch of yellow.
+    SkyPhase.DAY -> listOf(Color(0xCC1A1A1A), Color(0x99141414), Color(0x660F0F0F))
+    SkyPhase.DAWN -> listOf(Color(0xCC121212), Color(0xAA141414), Color(0x99211C0A))
+    SkyPhase.DUSK -> listOf(Color(0xCC121212), Color(0xAA141414), Color(0x99211C0A))
+    SkyPhase.NIGHT -> listOf(Color(0xDD050505), Color(0xBB0A0A0A), Color(0x99101010))
 }
 
 private fun DrawScope.sunCenter(dayFrac: Float): Offset {
@@ -124,7 +125,7 @@ private fun DrawScope.drawSun(c: Offset, r: Float, t: Float, core: Color, edge: 
 }
 
 private fun DrawScope.drawCloud(c: Offset, r: Float, alpha: Float) {
-    val col = Color.White.copy(alpha = alpha)
+    val col = Color.White.copy(alpha = alpha * 0.22f)
     drawCircle(col, r, c)
     drawCircle(col, r * 0.8f, Offset(c.x - r * 1.0f, c.y + r * 0.25f))
     drawCircle(col, r * 0.85f, Offset(c.x + r * 1.0f, c.y + r * 0.2f))
@@ -133,9 +134,9 @@ private fun DrawScope.drawCloud(c: Offset, r: Float, alpha: Float) {
 
 private fun DrawScope.drawMoon(c: Offset, r: Float, t: Float) {
     val glow = 2.4f + 0.3f * sin(t * 2f * PI.toFloat() * 3f)
-    drawCircle(Brush.radialGradient(listOf(Color(0x66C7D2FE), Color.Transparent), c, r * glow), r * glow, c)
+    drawCircle(Brush.radialGradient(listOf(Color(0x33F5F5F4), Color.Transparent), c, r * glow), r * glow, c)
     val full = Path().apply { addOval(androidx.compose.ui.geometry.Rect(c, r)) }
     val bite = Path().apply { addOval(androidx.compose.ui.geometry.Rect(Offset(c.x - r * 0.45f, c.y - r * 0.25f), r * 0.9f)) }
     val crescent = Path().apply { op(full, bite, PathOperation.Difference) }
-    drawPath(crescent, Brush.linearGradient(listOf(Color(0xFFF8FAFF), Color(0xFFC7D2FE)), Offset(c.x - r, c.y - r), Offset(c.x + r, c.y + r)))
+    drawPath(crescent, Brush.linearGradient(listOf(Color(0xFFFAFAF9), Color(0xFFD6D3D1)), Offset(c.x - r, c.y - r), Offset(c.x + r, c.y + r)))
 }

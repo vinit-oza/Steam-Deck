@@ -1,4 +1,4 @@
-# DeskDeck 1.3: test it yourself
+# DeskDeck 1.4: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
@@ -97,6 +97,15 @@ Windows version you used.
 - [ ] M4. Settings switches, Apps add/remove, and Revoke (click twice) work.
 - [ ] M5. If the window is blank or shows a WebView2 message, tell me your Windows version.
 
+## N. Black theme and staying connected (1.4)
+- [ ] N1. Phone: background is black; tiles are black glass with a small yellow icon (PC tiles) or green icon (phone tiles). No blue, purple or other colours anywhere (album art excepted).
+- [ ] N2. Phone Home: the play button is yellow, the volume and brightness bars are yellow, the status dot is green when connected and yellow while connecting or disconnected.
+- [ ] N3. Windows window: black, yellow for the selected menu item, buttons and sliders; green for "connected"; tiles match the phone.
+- [ ] N4. Pair, then press the phone's Home button. A "DeskDeck: Connected to <PC>" notification appears. Wait 2 minutes, then tap a tile from the PC side's point of view: the PC's Home page still shows the phone connected and the now-playing card still updates on the phone when you reopen it.
+- [ ] N5. With DeskDeck minimised, turn the phone screen off for 5 minutes (phone on its charger). Turn it on and open DeskDeck: it's still connected (no reconnect message on the PC's activity list).
+- [ ] N6. Tap **Disconnect** in the notification: the notification goes away and the PC shows the phone disconnected. Open DeskDeck: it reconnects and the notification comes back when you minimise.
+- [ ] N7. Phone → pill → **Forget this PC**: the notification disappears.
+
 ## F. Old hardware feel
 - [ ] F1. On your oldest phone, tap tiles quickly: each press reacts at once, no stutter when the message bar appears.
 - [ ] F2. Leave it on the desk for an hour on the charger: screen stays on, clock keeps the right time.
@@ -117,6 +126,8 @@ Windows version you used.
 | 1.3: PC reports what's playing, volume and album art to the phone; phone's volume, brightness and seek commands reach the PC (phone code vs. real server code), plus 2 new server tests | Passed |
 | 1.3: phone Home page rendered in landscape (playing, no artwork, not connected, analog clock) and the new Windows window rendered in Chrome with sample data | Looked right in the rendered previews; **not run** on a real phone or Windows |
 | 1.3: Windows media session (YouTube/Spotify control), volume and brightness APIs, WebView2 window | **Untested**: needs real Windows |
+| 1.4: black/yellow/green theme on both apps, rendered (phone with Paparazzi: Home playing/no artwork/not connected/analog, tiles connected/offline; Windows in Chrome with sample data) | Looked right in the rendered previews; **not run** on a real phone or Windows |
+| 1.4: background connection service (foreground service, notification, Disconnect button). APK builds and lint passes; connection code unchanged and the interop test still passes | **Untested** on a real phone: needs N4–N7 |
 | USB cable on real hardware (adb reverse) | **Untested** with a real phone; the phone side of it is the localhost path tested above |
 | Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
 | Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |

@@ -80,7 +80,7 @@ class ConnectionManager(
     /** Called when the dashboard becomes visible (true) or hidden (false). */
     fun setActive(on: Boolean) {
         active = on
-        scope.launch { lifecycle.withLock { if (on) startLoop() else stopLoop("Paused while the app is in the background") } }
+        scope.launch { lifecycle.withLock { if (on) startLoop() else stopLoop("Disconnected. Open DeskDeck to reconnect.") } }
     }
 
     fun retryNow() { wake.trySend(Unit) }

@@ -29,7 +29,7 @@ import com.deskdeck.app.data.DisplaySettings
 @Composable
 fun ClockOptionsDialog(settings: DisplaySettings, onChange: (DisplaySettings) -> Unit, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {
-        Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF0111B2E)) {
+        Surface(shape = RoundedCornerShape(24.dp), color = Color(0xF0101010)) {
             Column(Modifier.padding(20.dp).testTag("clock-options")) {
                 Text("Clock", color = Palette.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(8.dp))

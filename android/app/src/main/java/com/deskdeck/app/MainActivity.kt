@@ -17,10 +17,15 @@ import com.deskdeck.app.ui.DeskDeckRoot
 import com.deskdeck.app.ui.DeskDeckTheme
 import com.deskdeck.app.ui.LocalGlassQuality
 import com.deskdeck.app.ui.glassQualityFor
+import com.deskdeck.app.net.PcStatus
+import com.deskdeck.app.service.ConnectionService
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as DeskDeckApp
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var statusWatch: Job? = null
 
     private val localNetworkRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         app.connection.retryNow()
@@ -46,13 +51,34 @@ class MainActivity : ComponentActivity() {
         if (!app.hasLocalNetworkPermission() && app.connection.pairedPc() != null) requestLocalNetwork()
     }
 
+    private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var askedNotifications = false
+
+    /** Without this permission the background connection still works; only the notification is hidden. */
+    private fun askForNotificationsOnce() {
+        if (askedNotifications || Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        askedNotifications = true
+        notificationRequest.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun requestLocalNetwork() {
         if (Build.VERSION.SDK_INT >= DeskDeckApp.LOCAL_NETWORK_SDK) localNetworkRequest.launch(DeskDeckApp.LOCAL_NETWORK_PERMISSION)
     }
 
     override fun onStart() {
         super.onStart()
+        ConnectionService.userStopped = false
         app.connection.setActive(true)
+        // Once paired, a foreground service keeps the connection open when the app is minimised.
+        statusWatch = app.appScope.launch {
+            app.connection.status.collect { s ->
+                if (s !is PcStatus.NotPaired && s !is PcStatus.Pairing && app.connection.pairedPc() != null) {
+                    askForNotificationsOnce()
+                    ConnectionService.start(this@MainActivity)
+                }
+            }
+        }
         val cm = getSystemService(ConnectivityManager::class.java)
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = app.connection.retryNow()
@@ -63,7 +89,9 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) } }
         networkCallback = null
-        app.connection.setActive(false)
+        statusWatch?.cancel(); statusWatch = null
+        // Stay connected in the background while the service runs; otherwise pause as before.
+        if (!ConnectionService.running) app.connection.setActive(false)
         super.onStop()
     }
 }

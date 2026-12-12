@@ -367,7 +367,7 @@ private fun TopBar(status: PcStatus, editMode: Boolean, showTime: Boolean, onSta
 @Composable
 fun PillButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.glass(Color(0xFF7DD3FC), RoundedCornerShape(50), LocalGlassQuality.current, 0.6f).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        modifier.glass(Palette.glass, RoundedCornerShape(50), LocalGlassQuality.current, 0.6f).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = Palette.text, modifier = Modifier.size(18.dp))
@@ -430,7 +430,7 @@ private fun FeedbackBar(feedback: Feedback?, onDone: (Long) -> Unit, modifier: M
             is Outcome.Info -> Palette.neutral to Icons.Rounded.Info
         }
         Row(
-            Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xF0101828)).glass(color, RoundedCornerShape(16.dp), LocalGlassQuality.current, 0.5f)
+            Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xF0101010)).glass(color, RoundedCornerShape(16.dp), LocalGlassQuality.current, 0.5f)
                 .padding(horizontal = 16.dp, vertical = 12.dp).testTag("feedback"),
             verticalAlignment = Alignment.CenterVertically,
         ) {

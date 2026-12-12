@@ -47,33 +47,46 @@ fun glassQualityFor(context: Context): GlassQuality {
     return if (Build.VERSION.SDK_INT >= 31 && !am.isLowRamDevice) GlassQuality.High else GlassQuality.Lite
 }
 
+/** Black first. Yellow and green are small accents only (icons, active states, status). */
 object Palette {
-    val bgTop = Color(0xFF0A1022)
-    val bgBottom = Color(0xFF0C2233)
-    val text = Color(0xFFF5F8FF)
-    val textDim = Color(0xFFB8C4D9)
-    val ok = Color(0xFF34D399)
-    val warn = Color(0xFFFBBF24)
-    val bad = Color(0xFFF87171)
-    val neutral = Color(0xFF94A3B8)
+    val bgTop = Color(0xFF070707)
+    val bgBottom = Color(0xFF000000)
+    val text = Color(0xFFF5F5F4)
+    val textDim = Color(0xFFA3A3A3)
+    val yellow = Color(0xFFFACC15)
+    val green = Color(0xFF22C55E)
+    val onAccent = Color(0xFF0A0A0A)
+    val ok = green
+    val warn = yellow
+    val bad = yellow
+    val neutral = Color(0xFF8A8A8A)
+    /** Neutral glass tint. */
+    val glass = Color(0xFFFFFFFF)
 }
 
 @Composable
 fun DeskDeckTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFF7DD3FC), onPrimary = Color(0xFF04263A),
-            secondary = Color(0xFF5EEAD4), surface = Color(0xFF111B2E), onSurface = Palette.text,
-            surfaceVariant = Color(0xFF1B2740), onSurfaceVariant = Palette.textDim,
-            background = Palette.bgTop, onBackground = Palette.text, error = Palette.bad,
+            primary = Palette.yellow, onPrimary = Palette.onAccent,
+            primaryContainer = Color(0xFF1F1A05), onPrimaryContainer = Palette.yellow,
+            secondary = Palette.green, onSecondary = Palette.onAccent,
+            tertiary = Palette.green, onTertiary = Palette.onAccent,
+            surface = Color(0xFF111111), onSurface = Palette.text,
+            surfaceContainer = Color(0xFF141414), surfaceContainerHigh = Color(0xFF1A1A1A), surfaceContainerHighest = Color(0xFF222222),
+            surfaceVariant = Color(0xFF1C1C1C), onSurfaceVariant = Palette.textDim,
+            outline = Color(0xFF3A3A3A), outlineVariant = Color(0xFF262626),
+            background = Palette.bgBottom, onBackground = Palette.text, error = Palette.yellow, onError = Palette.onAccent,
         ),
         content = content,
     )
 }
 
+/** Black frosted glass. A coloured tint only shows faintly, so accents stay small. */
 fun Modifier.glass(tint: Color, shape: Shape, quality: GlassQuality, strength: Float = 1f): Modifier {
-    val top = tint.copy(alpha = 0.30f * strength).compositeOver(Color.White.copy(alpha = 0.10f))
-    val bottom = tint.copy(alpha = 0.18f * strength).compositeOver(Color.White.copy(alpha = 0.04f))
+    val base = Color(0xFF0E0E0E).copy(alpha = 0.72f)
+    val top = tint.copy(alpha = 0.07f * strength).compositeOver(Color.White.copy(alpha = 0.045f)).compositeOver(base)
+    val bottom = tint.copy(alpha = 0.03f * strength).compositeOver(Color.White.copy(alpha = 0.015f)).compositeOver(base)
     return this
         .clip(shape)
         .background(Brush.verticalGradient(listOf(top, bottom)))
@@ -81,7 +94,7 @@ fun Modifier.glass(tint: Color, shape: Shape, quality: GlassQuality, strength: F
             if (quality == GlassQuality.High) {
                 Modifier.drawWithCache {
                     val hl = Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                        listOf(Color.White.copy(alpha = 0.07f), Color.Transparent),
                         center = Offset(size.width * 0.25f, 0f),
                         radius = size.maxDimension * 0.7f,
                     )
@@ -89,7 +102,7 @@ fun Modifier.glass(tint: Color, shape: Shape, quality: GlassQuality, strength: F
                 }
             } else Modifier,
         )
-        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.06f))), shape)
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f))), shape)
 }
 
 @Composable
@@ -102,13 +115,12 @@ fun GlassBackground(quality: GlassQuality, motion: Boolean = false) {
         Canvas(Modifier.fillMaxSize().then(if (quality == GlassQuality.High) Modifier.blur(48.dp) else Modifier)) {
             val a = drift.value * 2f * PI.toFloat()
             val glows = listOf(
-                Triple(Offset(size.width * (0.15f + 0.12f * sin(a)), size.height * (0.15f + 0.08f * cos(a))), Color(0xFF2563EB), 0.55f),
-                Triple(Offset(size.width * (0.9f - 0.12f * cos(a)), size.height * (0.45f + 0.10f * sin(a))), Color(0xFF0D9488), 0.5f),
-                Triple(Offset(size.width * (0.35f + 0.15f * sin(a + 2f)), size.height * (0.95f - 0.06f * cos(a))), Color(0xFF7C3AED), 0.45f),
+                Triple(Offset(size.width * (0.15f + 0.12f * sin(a)), size.height * (0.15f + 0.08f * cos(a))), Palette.yellow, 0.5f),
+                Triple(Offset(size.width * (0.9f - 0.12f * cos(a)), size.height * (0.45f + 0.10f * sin(a))), Palette.green, 0.45f),
             )
             for ((c, col, r) in glows) {
                 val radius = size.minDimension * r
-                drawCircle(Brush.radialGradient(listOf(col.copy(alpha = 0.45f), Color.Transparent), center = c, radius = radius), radius, c)
+                drawCircle(Brush.radialGradient(listOf(col.copy(alpha = 0.07f), Color.Transparent), center = c, radius = radius), radius, c)
             }
         }
     }

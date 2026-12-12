@@ -175,7 +175,7 @@ private fun StackedClock(c: ClockState, motion: Boolean, modifier: Modifier) {
     BoxWithConstraints(modifier.padding(4.dp), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         val size: TextUnit = with(density) { minOf(maxWidth.value / 2.2f, maxHeight.value * 0.36f).dp.toSp() }
-        val gradient = Brush.linearGradient(listOf(Color(0xFF7DD3FC), Color(0xFF5EEAD4), Color(0xFFA78BFA)))
+        val gradient = Brush.linearGradient(listOf(Color(0xFFFDE68A), Palette.yellow, Color(0xFFEAB308)))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.End, modifier = Modifier.testTag("clock-time")) {
                 RollingText(hours, TextStyle(fontSize = size, fontWeight = FontWeight.Black, color = Palette.text, fontFeatureSettings = "tnum", lineHeight = size * 0.92f), motion)
@@ -222,9 +222,9 @@ private fun AnalogClock(c: ClockState, motion: Boolean, modifier: Modifier) {
             rotate(hr * 30f, center) { drawLine(Palette.text, center, Offset(center.x, center.y - r * 0.5f), 7.dp.toPx(), StrokeCap.Round) }
             rotate(min * 6f, center) { drawLine(Palette.text, center, Offset(center.x, center.y - r * 0.74f), 4.dp.toPx(), StrokeCap.Round) }
             rotate((if (motion) sec else now.second.toFloat()) * 6f, center) {
-                drawLine(Color(0xFF5EEAD4), Offset(center.x, center.y + r * 0.12f), Offset(center.x, center.y - r * 0.84f), 2.dp.toPx(), StrokeCap.Round)
+                drawLine(Palette.yellow, Offset(center.x, center.y + r * 0.12f), Offset(center.x, center.y - r * 0.84f), 2.dp.toPx(), StrokeCap.Round)
             }
-            drawCircle(Color(0xFF5EEAD4), 5.dp.toPx(), center)
+            drawCircle(Palette.yellow, 5.dp.toPx(), center)
         }
         Spacer(Modifier.height(4.dp))
         Text(timeText(c, locale) + (amPm(c, locale)?.let { " $it" } ?: ""), color = Palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

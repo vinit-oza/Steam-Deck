@@ -24,7 +24,7 @@ internal sealed class MainForm : Form
     private const string RunName = "DeskDeck Companion";
 
     private readonly TrayContext _ctx;
-    private readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(11, 13, 18) };
+    private readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0, 0, 0) };
     private readonly System.Windows.Forms.Timer _push = new() { Interval = 120 };
     private readonly System.Windows.Forms.Timer _expiry = new() { Interval = 1000 };
     private bool _ready, _toldAboutTray;
@@ -39,7 +39,7 @@ internal sealed class MainForm : Form
         ClientSize = new Size(1180, 760);
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(11, 13, 18);
+        BackColor = Color.FromArgb(0, 0, 0);
         Icon = ctx.Tray.Icon;
         Controls.Add(_web);
 
@@ -83,7 +83,7 @@ internal sealed class MainForm : Form
             Controls.Remove(_web);
             var msg = new LinkLabel
             {
-                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.Gainsboro, LinkColor = Color.FromArgb(122, 165, 255),
+                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.Gainsboro, LinkColor = Color.FromArgb(250, 204, 21),
                 Font = new Font("Segoe UI", 11f),
                 Text = "DeskDeck needs the Microsoft Edge WebView2 Runtime to show its window.\nIt's free from Microsoft: search for \"WebView2 Runtime\" and install the Evergreen version.\n\nDeskDeck keeps running in the tray; your phone can still connect.\n\n(" + e.Message + ")",
             };
@@ -329,7 +329,7 @@ internal sealed class MainForm : Form
         {
             int on = 1;
             DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)); // immersive dark mode
-            int color = 0x00120D0B; // caption colour matching the page (BGR), Windows 11 only
+            int color = 0x00000000; // caption colour matching the page (BGR), Windows 11 only
             DwmSetWindowAttribute(Handle, 35, ref color, sizeof(int));
         }
         catch (Exception) { }
