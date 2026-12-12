@@ -101,7 +101,7 @@ Windows version you used.
 - [ ] N1. Phone: background is black; tiles are black glass with a small yellow icon (PC tiles) or green icon (phone tiles). No blue, purple or other colours anywhere (album art excepted).
 - [ ] N2. Phone Home: the play button is yellow, the volume and brightness bars are yellow, the status dot is green when connected and yellow while connecting or disconnected.
 - [ ] N3. Windows window: black, yellow for the selected menu item, buttons and sliders; green for "connected"; tiles match the phone.
-- [ ] N4. Pair, then press the phone's Home button. A "DeskDeck: Connected to <PC>" notification appears. Wait 2 minutes, then tap a tile from the PC side's point of view: the PC's Home page still shows the phone connected and the now-playing card still updates on the phone when you reopen it.
+- [ ] N4. Pair, then press the phone's Home button. A "DeskDeck: Connected to <PC>" notification appears. Wait 2 minutes: the PC's Home page still shows the phone connected. Reopen DeskDeck: it's connected straight away, without showing *Connecting…*.
 - [ ] N5. With DeskDeck minimised, turn the phone screen off for 5 minutes (phone on its charger). Turn it on and open DeskDeck: it's still connected (no reconnect message on the PC's activity list).
 - [ ] N6. Tap **Disconnect** in the notification: the notification goes away and the PC shows the phone disconnected. Open DeskDeck: it reconnects and the notification comes back when you minimise.
 - [ ] N7. Phone → pill → **Forget this PC**: the notification disappears.
