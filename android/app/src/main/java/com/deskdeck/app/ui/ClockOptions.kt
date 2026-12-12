@@ -25,7 +25,7 @@ import androidx.compose.ui.window.Dialog
 import com.deskdeck.app.data.ClockStyle
 import com.deskdeck.app.data.DisplaySettings
 
-/** Opened by tapping the clock. Changes apply immediately and are saved on the phone. */
+/** Opened by tapping the clock in Edit mode. Changes apply immediately and are saved on the phone. */
 @Composable
 fun ClockOptionsDialog(settings: DisplaySettings, onChange: (DisplaySettings) -> Unit, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {

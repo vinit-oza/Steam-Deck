@@ -40,7 +40,7 @@ internal sealed class MainForm : Form
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(0, 0, 0);
-        Icon = ctx.Tray.Icon;
+        Icon = ctx.AppIcon;
         Controls.Add(_web);
 
         _push.Tick += (_, _) => { _push.Stop(); PushState(); };

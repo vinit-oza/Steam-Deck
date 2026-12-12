@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <ApplicationIcon>deskdeck.ico</ApplicationIcon>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
@@ -12,7 +13,7 @@
     <RootNamespace>DeskDeck.Companion</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.6.0</Version>
+    <Version>1.7.0</Version>
     <Product>DeskDeck Companion</Product>
     <!-- UI is built in code, not the designer -->
     <!-- Lower memory: workstation GC without the background GC thread -->
@@ -29,6 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="web\index.html" LogicalName="DeskDeck.Companion.web.index.html" />
+    <EmbeddedResource Include="deskdeck.ico" LogicalName="DeskDeck.Companion.deskdeck.ico" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\DeskDeck.Core\DeskDeck.Core.csproj" />

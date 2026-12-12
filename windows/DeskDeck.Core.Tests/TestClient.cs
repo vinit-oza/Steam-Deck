@@ -64,7 +64,7 @@ public sealed class TestClient : IDisposable
     }
 
     /// <summary>Opens a file-transfer connection. Returns the lane and the first message (xfer_ready, lane_ready or an error).</summary>
-    public async Task<(XferLane? io, JsonObject first)> XferAsync(string deviceId, byte[] psk, string dir, string? offer = null, int lanes = 1, string? xfer = null, int lane = 0, int xv = 2)
+    public async Task<(XferLane? io, JsonObject first)> XferAsync(string deviceId, byte[] psk, string dir, string? offer = null, int lanes = 1, string? xfer = null, int lane = 0, int xv = 2, long size = 0)
     {
         using var eph = DdCrypto.NewEphemeral();
         var helloObj = new JsonObject { ["t"] = "xfer_hello", ["v"] = 1, ["deviceId"] = deviceId, ["dir"] = dir, ["epk"] = Convert.ToBase64String(DdCrypto.PublicSpki(eph)), ["n"] = Convert.ToBase64String(DdCrypto.Random(16)) };
@@ -72,6 +72,7 @@ public sealed class TestClient : IDisposable
         if (offer != null) helloObj["offer"] = offer;
         if (dir != "lane") helloObj["lanes"] = lanes;
         if (xfer != null) { helloObj["xfer"] = xfer; helloObj["lane"] = lane; }
+        if (size > 0) helloObj["size"] = size;
         var hello = Msg.Bytes(helloObj);
         await Framing.WriteAsync(_s, hello, Ct);
         var replyBytes = await Framing.ReadAsync(_s, Ct);

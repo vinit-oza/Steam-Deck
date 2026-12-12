@@ -217,6 +217,8 @@ class TransferSession internal constructor(
     @Volatile private var name = ""
     @Volatile private var active = intArrayOf(0)
     private val rate = RateMeter()
+    @Volatile private var ackBytes = 0L
+    @Volatile private var ackAt = 0L
     private val failure = AtomicReference<Throwable?>(null)
     private val finished = CountDownLatch(1)
     private val controlEnded = CountDownLatch(1)
@@ -226,6 +228,12 @@ class TransferSession internal constructor(
 
     val laneCount get() = lanes.size
     val isPaused get() = paused
+
+    /**
+     * [time in ms, bytes]: what the PC has confirmed receiving (when sending; from its acks, so data still
+     * sitting in socket buffers doesn't count), or what has arrived here (when receiving). Time 0: nothing yet.
+     */
+    fun confirmed(): LongArray = if (receiving) longArrayOf(nowMs(), bytes.get()) else longArrayOf(ackAt, ackBytes)
 
     fun addLane(i: Int, lane: XferLane): Boolean = synchronized(gate) {
         if (started || i <= 0 || i >= lanes.size || lanes[i] != null) false else { lanes[i] = lane; true }
@@ -279,6 +287,7 @@ class TransferSession internal constructor(
         val t = Wire.str(m, "t")
         if (t == "cancel") (m["saved"] as? JsonPrimitive)?.intOrNull?.let { remoteSaved = it }
         when (t) {
+            "ack" -> (m["n"] as? JsonPrimitive)?.longOrNull?.let { ackBytes = it; ackAt = nowMs() }
             "pause" -> {
                 synchronized(gate) { if (paused || done) return; paused = true; pausedHere = false; resumed = CountDownLatch(1) }
                 publish(TransferState.PAUSED)
@@ -320,7 +329,7 @@ class TransferSession internal constructor(
                         if (main.read() != XferLane.KIND_JSON.toInt()) throw ProtocolError("bad_msg", "Unexpected data from the PC")
                         val m = main.lastJson()
                         when (Wire.str(m, "t")) {
-                            "done" -> { reply = m; return@spawn }
+                            "done" -> { ackBytes = total; ackAt = nowMs(); reply = m; return@spawn }
                             "error" -> throw RemoteFailure(Wire.str(m, "message") ?: "The PC couldn't save the files.")
                             else -> onRemote(m)
                         }
@@ -635,14 +644,20 @@ class TransferSession internal constructor(
         const val PING_MS = 10_000L
         private val PING = buildJsonObject { put("t", "ping") }
         private val END = ByteArray(0) to 0
+        internal fun nowMs() = System.nanoTime() / 1_000_000
     }
 }
 
 object FileTransfer {
     /** Transfer protocol this app speaks (1.6+). */
     const val PROTOCOL = 2
-    /** Parallel connections for a batch: one for small batches, four otherwise. */
-    fun lanesFor(total: Long) = if (total < 8L * 1024 * 1024) 1 else 4
+    /** Batches smaller than this always use one connection. */
+    const val SMALL_BATCH = 8L * 1024 * 1024
+    /**
+     * Parallel connections for a batch: one for small batches, otherwise [preferred] (what the speed test found
+     * fastest on this Wi-Fi, four until it has run).
+     */
+    fun lanesFor(total: Long, preferred: Int = 4) = if (total < SMALL_BATCH) 1 else preferred.coerceIn(1, TransferSession.MAX_LANES)
 
     /**
      * Opens one transfer connection and returns it with the PC's first message. Socket buffer sizes are
@@ -674,16 +689,16 @@ object FileTransfer {
     /** Opens lane 0 and the extra lanes the PC agreed to. Lanes that fail to open are just left out. */
     private fun openSession(
         host: String, port: Int, deviceId: String, psk: ByteArray, dir: String, offer: String?, lanes: Int,
-        localId: String, report: (Transfer) -> Unit,
+        localId: String, report: (Transfer) -> Unit, extra: Map<String, Any> = emptyMap(),
     ): TransferSession {
-        val (main, ready) = connect(host, port, deviceId, psk, buildMap { put("dir", dir); put("lanes", lanes); if (offer != null) put("offer", offer) })
+        val (main, ready) = connect(host, port, deviceId, psk, buildMap { putAll(extra); put("dir", dir); put("lanes", lanes); if (offer != null) put("offer", offer) })
         if (Wire.str(ready, "t") != "xfer_ready" || ((ready["xv"] as? JsonPrimitive)?.intOrNull ?: 0) < PROTOCOL) {
             main.close()
             throw ProtocolError("update", "Update DeskDeck on the PC to 1.6 or newer to transfer files.")
         }
         val id = Wire.req(ready, "id")
         val n = ((ready["lanes"] as? JsonPrimitive)?.intOrNull ?: 1).coerceIn(1, lanes)
-        val session = TransferSession(id, localId, dir == "down", n, main, report)
+        val session = TransferSession(id, localId, dir == "down" || dir == "test_down", n, main, report)
         (1 until n).map { k ->
             thread(isDaemon = true, name = "xfer-open-$k") {
                 runCatching {
@@ -705,11 +720,82 @@ object FileTransfer {
 
     /** Fetches the files the PC offered as [offer] into [sink]. Lanes come from [total], the offer's size. */
     fun download(host: String, port: Int, deviceId: String, psk: ByteArray, offer: String, total: Long, sink: IncomingFiles, localId: String,
-                 report: (Transfer) -> Unit, onSession: (TransferSession) -> Unit = {}): List<SavedFile> {
-        val s = openSession(host, port, deviceId, psk, "down", offer, lanesFor(total), localId, report)
+                 report: (Transfer) -> Unit, onSession: (TransferSession) -> Unit = {}, lanes: Int = lanesFor(total)): List<SavedFile> {
+        val s = openSession(host, port, deviceId, psk, "down", offer, lanes, localId, report)
         onSession(s)
-        val lanes = s.joinedLanes()
-        s.sendStart(lanes)
-        return s.receive(sink, lanes)
+        val joined = s.joinedLanes()
+        s.sendStart(joined)
+        return s.receive(sink, joined)
+    }
+
+    // ---- speed test ----
+
+    /** Most a speed test run asks for; it is stopped after a few seconds long before that. */
+    const val TEST_BYTES = 4L shl 30
+    private const val WARMUP_MS = 1000L
+
+    /**
+     * Measures the network alone: sends ([upload]) or fetches generated data that neither side saves, over [lanes]
+     * connections, for about [ms] after a one-second warm-up, then stops it. Returns bytes per second.
+     * [onRate] gets the speed so far, a few times a second. Needs a 1.7 PC; an older one answers "bad_msg".
+     */
+    fun measure(host: String, port: Int, deviceId: String, psk: ByteArray, upload: Boolean, lanes: Int, ms: Long = 3500,
+                onRate: (Double) -> Unit = {}): Double {
+        val s = openSession(host, port, deviceId, psk, if (upload) "test_up" else "test_down", null, lanes, "speed-test", {},
+            extra = if (upload) emptyMap() else mapOf("size" to TEST_BYTES))
+        val joined = s.joinedLanes()
+        val failure = AtomicReference<Throwable?>(null)
+        val worker = thread(isDaemon = true, name = "speed-test") {
+            try {
+                if (upload) s.send(listOf(PatternFile(TEST_BYTES)), joined) else { s.sendStart(joined); s.receive(DiscardFiles, joined) }
+            } catch (e: Throwable) { failure.set(e) }
+        }
+        val t0 = TransferSession.nowMs()
+        var base: LongArray? = null
+        while (worker.isAlive && TransferSession.nowMs() - t0 < WARMUP_MS + ms) {
+            worker.join(150)
+            val c = s.confirmed()
+            if (c[0] == 0L) continue
+            if (base == null) { if (c[0] - t0 >= WARMUP_MS) base = c; continue }
+            if (c[0] > base[0]) onRate((c[1] - base[1]) * 1000.0 / (c[0] - base[0]))
+        }
+        if (worker.isAlive) s.cancel()
+        worker.join(5000)
+        if (worker.isAlive) s.close()
+        failure.get()?.let { throw it }
+        val end = s.confirmed()
+        val b = base
+        return when {
+            b != null && end[0] - b[0] >= 500 -> (end[1] - b[1]) * 1000.0 / (end[0] - b[0])
+            end[0] > t0 -> end[1] * 1000.0 / (end[0] - t0) // finished within the warm-up (a very fast link)
+            else -> 0.0
+        }
+    }
+
+    /** Generated speed test data: a repeating random pattern. Never saved anywhere. */
+    private class PatternFile(override val size: Long) : OutgoingFile {
+        override val name = "speed-test"
+        override fun open(): InputStream = object : InputStream() {
+            private var pos = 0L
+            override fun read(): Int = if (pos >= size) -1 else PATTERN[(pos++ % PATTERN.size).toInt()].toInt() and 0xff
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pos >= size) return -1
+                val at = (pos % PATTERN.size).toInt()
+                val n = minOf(len.toLong(), (PATTERN.size - at).toLong(), size - pos).toInt()
+                System.arraycopy(PATTERN, at, b, off, n)
+                pos += n
+                return n
+            }
+        }
+        companion object { val PATTERN = ByteArray(1 shl 20).also { java.security.SecureRandom().nextBytes(it) } }
+    }
+
+    /** Speed test receiver: keeps nothing. */
+    private object DiscardFiles : IncomingFiles {
+        override fun begin(name: String, size: Long) = object : IncomingFile {
+            override fun write(offset: Long, data: ByteArray, off: Int, len: Int) {}
+            override fun commit() = SavedFile(name, "")
+            override fun abort() {}
+        }
     }
 }

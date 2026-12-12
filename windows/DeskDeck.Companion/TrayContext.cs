@@ -61,7 +61,8 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 
-        _tray = new NotifyIcon { Icon = MakeIcon(), Visible = true, ContextMenuStrip = menu, Text = "DeskDeck Companion" };
+        AppIcon = LoadIcon(null);
+        _tray = new NotifyIcon { Icon = LoadIcon(SystemInformation.SmallIconSize), Visible = true, ContextMenuStrip = menu, Text = "DeskDeck Companion" };
         _tray.DoubleClick += (_, _) => ShowForm(0);
         _tray.BalloonTipClicked += (_, _) => { if (_balloonFolder != null) OpenFolder(_balloonFolder); };
 
@@ -210,23 +211,15 @@ internal sealed class TrayContext : ApplicationContext
         return withGw.Concat(other).Distinct().Take(4).ToList();
     }
 
-    private static Icon MakeIcon()
+    /// <summary>The window's icon (all sizes, for the title bar, taskbar and Alt+Tab).</summary>
+    public Icon AppIcon { get; }
+
+    /// <summary>The DeskDeck logo from deskdeck.ico (made by windows/tools/make_icon.py), at <paramref name="size"/> or all sizes.</summary>
+    private static Icon LoadIcon(Size? size)
     {
-        using var bmp = new Bitmap(32, 32);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using var path = new GraphicsPath();
-            path.AddArc(1, 1, 10, 10, 180, 90); path.AddArc(21, 1, 10, 10, 270, 90);
-            path.AddArc(21, 21, 10, 10, 0, 90); path.AddArc(1, 21, 10, 10, 90, 90); path.CloseFigure();
-            using var bg = new SolidBrush(Color.FromArgb(14, 14, 14));
-            g.FillPath(bg, path);
-            using var tile = new SolidBrush(Color.FromArgb(250, 204, 21));
-            for (int r = 0; r < 2; r++)
-                for (int c = 0; c < 3; c++)
-                    g.FillRectangle(tile, 6 + c * 7, 10 + r * 8, 5, 5);
-        }
-        return Icon.FromHandle(bmp.GetHicon());
+        using var s = typeof(TrayContext).Assembly.GetManifestResourceStream("DeskDeck.Companion.deskdeck.ico")
+            ?? throw new InvalidOperationException("deskdeck.ico is missing from the build");
+        return size is { } sz ? new Icon(s, sz) : new Icon(s);
     }
 }
 

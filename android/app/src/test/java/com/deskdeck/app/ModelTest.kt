@@ -157,4 +157,36 @@ class ModelTest {
         Thread.sleep(1600)
         assertEquals(0.0, m.current, 0.0) // nothing for 1.5 s: shows as stalled, not the old speed
     }
+
+    @Test fun speedTestPicksFourConnectionsOnlyWhenClearlyFaster() {
+        val r = com.deskdeck.app.net.SpeedResult(up1 = 12e6, up4 = 12.2e6, down1 = 10e6, down4 = 14e6, atMs = 1)
+        assertEquals(1, r.upLanes)   // 2% faster isn't worth four connections
+        assertEquals(4, r.downLanes)
+        assertTrue(r.complete)
+        assertEquals(1, com.deskdeck.app.net.FileTransfer.lanesFor(1_000_000, 4)) // small batches: always one
+        assertEquals(4, com.deskdeck.app.net.FileTransfer.lanesFor(50_000_000, 4))
+        assertEquals(1, com.deskdeck.app.net.FileTransfer.lanesFor(50_000_000, 1))
+    }
+
+    @Test fun tilesShowWhatThePcReports() {
+        val live = com.deskdeck.app.net.PcLive(
+            com.deskdeck.app.net.NowPlaying("Taare", "Artist", "Chrome", true, 10.0, 200.0, true, false, true, null, 0),
+            volume = 0.42f, muted = false, brightness = 70, micMuted = true,
+        )
+        fun st(a: com.deskdeck.app.model.TileAction, l: com.deskdeck.app.net.PcLive? = live, tap: Boolean? = null, pc: Boolean = true) =
+            com.deskdeck.app.model.TileStates.of(a, l, pc, tap)
+        assertEquals(com.deskdeck.app.model.TileState("Mic muted", false, "mic_off"), st(com.deskdeck.app.model.PcMicToggle()))
+        assertEquals("Mic on", st(com.deskdeck.app.model.PcMicToggle(), live.copy(micMuted = false))!!.text)
+        assertEquals("Playing", st(com.deskdeck.app.model.PcMedia(com.deskdeck.app.model.MediaKey.PLAY_PAUSE))!!.text)
+        assertEquals("Paused", st(com.deskdeck.app.model.PcMedia(com.deskdeck.app.model.MediaKey.PLAY_PAUSE), live.copy(media = live.media!!.copy(playing = false)))!!.text)
+        assertEquals("Taare", st(com.deskdeck.app.model.PcMedia(com.deskdeck.app.model.MediaKey.NEXT))!!.text)
+        assertEquals("Volume 42%", st(com.deskdeck.app.model.PcMedia(com.deskdeck.app.model.MediaKey.VOLUME_UP))!!.text)
+        // Keys can't be checked: only "Sent" after a tap, nothing otherwise.
+        assertEquals(null, st(PcHotkey("Ctrl+C")))
+        assertEquals("Sent", st(PcHotkey("Ctrl+C"), tap = true)!!.text)
+        assertEquals("Didn't work", st(PcHotkey("Ctrl+C"), tap = false)!!.text)
+        // Older PC app (no mic state) falls back to the tap result; offline PC tiles show nothing.
+        assertEquals("Sent", st(com.deskdeck.app.model.PcMicToggle(), live.copy(micMuted = null), tap = true)!!.text)
+        assertEquals(null, st(com.deskdeck.app.model.PcMicToggle(), pc = false))
+    }
 }

@@ -41,6 +41,22 @@ internal static class MicController
         }
     }
 
+    /// <summary>Whether the default communications microphone is muted; null if there's none or Windows won't say.</summary>
+    public static bool? ReadMuted()
+    {
+        IMMDeviceEnumerator? en = null;
+        try
+        {
+            en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+            var comms = GetVolume(en, eCommunications);
+            if (comms == null) return null;
+            try { return comms.GetMute(out bool m) >= 0 ? m : null; }
+            finally { Marshal.ReleaseComObject(comms); }
+        }
+        catch (COMException) { return null; }
+        finally { if (en != null) Marshal.ReleaseComObject(en); }
+    }
+
     private static IAudioEndpointVolume? GetVolume(IMMDeviceEnumerator en, int role)
     {
         if (en.GetDefaultAudioEndpoint(eCapture, role, out var dev) != 0 || dev == null) return null;

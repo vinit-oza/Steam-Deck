@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
@@ -201,6 +202,53 @@ public sealed class DirectorySink(string dir, long minFreeBytes) : IFileSink
 
 /// <summary>A file to send.</summary>
 public sealed record OutgoingFile(string Name, long Size, Func<Stream> Open);
+
+/// <summary>Speed test receiver: takes the data and keeps nothing.</summary>
+public sealed class DiscardSink : IFileSink
+{
+    public void Prepare(IReadOnlyList<(string Name, long Size)> files, long total) { }
+    public IIncomingFile Begin(int index, string name, long size) => new Discard(name);
+
+    private sealed class Discard(string name) : IIncomingFile
+    {
+        public void Write(long offset, ReadOnlySpan<byte> data) { }
+        public string Commit() => name;
+        public void Abort() { }
+    }
+}
+
+/// <summary>Speed test sender: <paramref name="length"/> bytes of a repeating random pattern (encryption makes it look random anyway).</summary>
+public sealed class PatternStream(long length) : Stream
+{
+    private static readonly byte[] Pattern = RandomNumberGenerator.GetBytes(1 << 20);
+    private long _pos;
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => length;
+    public override long Position { get => _pos; set => throw new NotSupportedException(); }
+
+    public override int Read(Span<byte> buffer)
+    {
+        int total = 0;
+        while (total < buffer.Length && _pos < length)
+        {
+            int at = (int)(_pos % Pattern.Length);
+            int n = (int)Math.Min(Math.Min(buffer.Length - total, Pattern.Length - at), length - _pos);
+            Pattern.AsSpan(at, n).CopyTo(buffer[total..]);
+            total += n; _pos += n;
+        }
+        return total;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => ValueTask.FromResult(Read(buffer.Span));
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+}
 
 /// <summary>
 /// One batch of files over one or more lanes (separate TCP connections, each with its own keys).

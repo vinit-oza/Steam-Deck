@@ -27,7 +27,14 @@ data class NowPlaying(
 }
 
 /** Live PC status pushed by the companion. Any part can be null when the PC can't report it. */
-data class PcLive(val media: NowPlaying?, val volume: Float?, val muted: Boolean, val brightness: Int?) {
+data class PcLive(
+    val media: NowPlaying?,
+    val volume: Float?,
+    val muted: Boolean,
+    val brightness: Int?,
+    /** The PC's default microphone: true muted, false on, null unknown (no mic, or an older PC app). */
+    val micMuted: Boolean? = null,
+) {
     companion object {
         fun parse(o: JsonObject, nowMs: Long): PcLive {
             fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -36,6 +43,7 @@ data class PcLive(val media: NowPlaying?, val volume: Float?, val muted: Boolean
             val m = o["media"] as? JsonObject
             val v = o["volume"] as? JsonObject
             val b = o["brightness"] as? JsonObject
+            val mic = o["mic"] as? JsonObject
             return PcLive(
                 media = m?.let {
                     NowPlaying(
@@ -48,6 +56,7 @@ data class PcLive(val media: NowPlaying?, val volume: Float?, val muted: Boolean
                 volume = v?.num("level")?.toFloat()?.coerceIn(0f, 1f),
                 muted = v?.bool("muted") ?: false,
                 brightness = b?.num("level")?.toInt()?.coerceIn(0, 100),
+                micMuted = (mic?.get("muted") as? JsonPrimitive)?.booleanOrNull,
             )
         }
     }

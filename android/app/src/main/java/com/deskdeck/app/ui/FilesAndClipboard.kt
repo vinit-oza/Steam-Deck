@@ -120,6 +120,7 @@ fun ClipboardSheet(on: Boolean, connected: Boolean, fromPc: String?, onToggle: (
 fun FilesSheet(
     transfers: List<Transfer>, blocker: String?, onSend: (List<com.deskdeck.app.net.OutgoingFile>) -> String?, onClear: () -> Unit, onClose: () -> Unit,
     controls: TransferControls = TransferControls.None, wifi: String? = null,
+    speed: com.deskdeck.app.net.SpeedTestState = com.deskdeck.app.net.SpeedTestState(), onSpeedTest: (() -> String?)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -152,20 +153,35 @@ fun FilesSheet(
                             .padding(if (small) 14.dp else 20.dp).testTag("files-add"),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
-                        Box(Modifier.size(if (small) 56.dp else 72.dp).clip(CircleShape).background(if (blocker == null) Palette.yellow else Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-                            Icon(if (blocker == null) Icons.Rounded.Add else Icons.Rounded.WifiOff, "Send files", tint = if (blocker == null) Palette.onAccent else Palette.textDim, modifier = Modifier.size(if (small) 30.dp else 38.dp))
+                        Box(Modifier.size(if (small) 48.dp else 72.dp).clip(CircleShape).background(if (blocker == null) Palette.yellow else Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+                            Icon(if (blocker == null) Icons.Rounded.Add else Icons.Rounded.WifiOff, "Send files", tint = if (blocker == null) Palette.onAccent else Palette.textDim, modifier = Modifier.size(if (small) 26.dp else 38.dp))
                         }
-                        Text(if (blocker == null) "Send files to PC" else "Can't send right now", color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = if (small) 10.dp else 14.dp))
+                        Text(if (blocker == null) "Send files to PC" else "Can't send right now", color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = if (small) 8.dp else 14.dp))
                         Text(
-                            blocker ?: "Photos, videos, PDFs, documents, anything. They're saved in Downloads\\DeskDeck on the PC. Files you drop on the PC window arrive here.",
-                            color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+                            blocker ?: if (small) "Any files. Saved in Downloads\\DeskDeck on the PC; files you drop on the PC window arrive here."
+                            else "Photos, videos, PDFs, documents, anything. They're saved in Downloads\\DeskDeck on the PC. Files you drop on the PC window arrive here.",
+                            color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.padding(top = if (small) 4.dp else 6.dp),
                         )
                         message?.let { Text(it, color = Palette.yellow, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
-                        wifi?.let {
-                            Row(Modifier.padding(top = 12.dp).testTag("wifi-link"), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Wifi, null, tint = Palette.green, modifier = Modifier.size(16.dp))
-                                Text(it, color = Palette.textDim, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
-                            }
+                    }
+                }
+                // Landscape: a shorter, side-by-side + button so the speed test fits under it.
+                val addRow: @Composable (Modifier) -> Unit = { am ->
+                    Row(
+                        am.clip(RoundedCornerShape(24.dp))
+                            .background(if (blocker == null) Palette.yellow.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.03f))
+                            .border(1.5.dp, if (blocker == null) Palette.yellow.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(24.dp))
+                            .clickable(enabled = blocker == null) { message = null; picker.launch(arrayOf("*/*")) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp).testTag("files-add"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(46.dp).clip(CircleShape).background(if (blocker == null) Palette.yellow else Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+                            Icon(if (blocker == null) Icons.Rounded.Add else Icons.Rounded.WifiOff, "Send files", tint = if (blocker == null) Palette.onAccent else Palette.textDim, modifier = Modifier.size(26.dp))
+                        }
+                        Column(Modifier.padding(start = 14.dp)) {
+                            Text(if (blocker == null) "Send files to PC" else "Can't send right now", color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text(blocker ?: "Saved in Downloads\\DeskDeck on the PC.", color = Palette.textDim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                            message?.let { Text(it, color = Palette.yellow, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
                         }
                     }
                 }
@@ -180,16 +196,21 @@ fun FilesSheet(
                         }
                     }
                 }
+                val test: @Composable (Modifier) -> Unit = { tm -> SpeedCard(wifi, speed, onSpeedTest, tm) }
                 BoxWithConstraints(Modifier.fillMaxSize().padding(top = 8.dp)) {
                     if (maxWidth > maxHeight) {
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            add(Modifier.weight(0.42f).fillMaxHeight(), false)
+                            Column(Modifier.weight(0.42f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                addRow(Modifier.fillMaxWidth())
+                                test(Modifier.weight(1f).fillMaxWidth())
+                            }
                             list(Modifier.weight(0.58f).fillMaxHeight())
                         }
                     } else {
-                        // Phone upright: the + card on top, the transfers underneath.
+                        // Phone upright: the + card on top, then the speed test, then the transfers.
                         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             add(Modifier.fillMaxWidth(), true)
+                            test(Modifier.fillMaxWidth())
                             list(Modifier.weight(1f).fillMaxWidth())
                         }
                     }
@@ -200,6 +221,57 @@ fun FilesSheet(
 }
 
 /** Pause, resume and stop for a transfer in the list (by its id). */
+/**
+ * The phone's Wi-Fi link and the speed test: measures the network alone (nothing is saved) with one and four
+ * connections each way; transfers then use whichever was faster. Kept short so it fits beside the + card.
+ */
+@Composable
+private fun SpeedCard(wifi: String?, speed: com.deskdeck.app.net.SpeedTestState, onRun: (() -> String?)?, modifier: Modifier) {
+    var note by remember { mutableStateOf<String?>(null) }
+    Column(modifier.glass(Palette.glass, RoundedCornerShape(20.dp), LocalGlassQuality.current).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 6.dp, bottom = 10.dp).testTag("speed-card")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Wifi, null, tint = Palette.green, modifier = Modifier.size(16.dp))
+            Text("WI-FI SPEED", color = Palette.textDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 6.dp).weight(1f))
+            if (onRun != null) {
+                if (speed.running) Text("Testing…", color = Palette.yellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
+                else TextButton(onClick = { note = onRun() }, modifier = Modifier.testTag("speed-test")) { Text(if (speed.result?.complete == true) "Test again" else "Test speed") }
+            }
+        }
+        val dim = Modifier.padding(end = 8.dp)
+        wifi?.let { Text(it.replace("\n", " · "), color = Palette.textDim, fontSize = 12.sp, modifier = dim.testTag("wifi-link")) }
+        val r = speed.result
+        when {
+            speed.running -> Text(
+                "${speed.step ?: ""}${if (speed.live > 0) " · " + mbps(speed.live) else ""}",
+                color = Palette.text, fontSize = 13.sp, modifier = dim.padding(top = 4.dp),
+            )
+            r != null && r.complete -> {
+                Text(
+                    "Phone → PC ${mb(maxOf(r.up1, r.up4))} · PC → phone ${mb(maxOf(r.down1, r.down4))} MB/s",
+                    color = Palette.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = dim.padding(top = 4.dp).testTag("speed-result"),
+                )
+                Text(
+                    "Uses ${conn(r.upLanes)} to send, ${r.downLanes} to receive.",
+                    color = Palette.textDim, fontSize = 12.sp, modifier = dim,
+                )
+                if (maxOf(r.up1, r.up4, r.down1, r.down4) < 20e6) Text(
+                    "Under 20 MB/s: often 2.4 GHz Wi-Fi, a far router, or the PC on Wi-Fi.",
+                    color = Palette.textDim, fontSize = 12.sp, modifier = dim.padding(top = 2.dp),
+                )
+            }
+            speed.error == null -> Text(
+                "Test once (about 20 s, nothing is saved) so transfers use the fastest setting for your Wi-Fi.",
+                color = Palette.textDim, fontSize = 12.sp, modifier = dim.padding(top = 2.dp),
+            )
+        }
+        (speed.error ?: note)?.let { Text(it, color = Palette.yellow, fontSize = 12.sp, modifier = dim.padding(top = 4.dp)) }
+    }
+}
+
+private fun mb(bps: Double) = String.format(Locale.US, "%.1f", bps / 1e6)
+private fun conn(n: Int) = if (n == 1) "1 connection" else "$n connections"
+private fun mbps(bps: Double) = String.format(Locale.US, "%.1f MB/s (%d Mbps)", bps / 1e6, (bps * 8 / 1e6).toInt())
+
 interface TransferControls {
     fun pause(id: String): Boolean
     fun resume(id: String): Boolean

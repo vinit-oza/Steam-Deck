@@ -13,8 +13,18 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -100,22 +110,47 @@ fun rememberClockState(): ClockState {
     return state
 }
 
-/** The clock area: optional time-of-day sky on top, then the chosen clock style. Tap it for clock options. */
+/**
+ * The clock and the time-of-day sky as one see-through scene (no card behind them). In Edit mode it gets a dashed
+ * outline and tapping it opens the clock options; otherwise taps do nothing, so the desk clock can't be changed by accident.
+ */
 @Composable
-fun ClockArea(settings: DisplaySettings, onOptions: () -> Unit, modifier: Modifier = Modifier) {
+fun ClockArea(settings: DisplaySettings, editMode: Boolean, onOptions: () -> Unit, modifier: Modifier = Modifier) {
     val clock = rememberClockState()
-    Column(
-        modifier.clickable(remember { MutableInteractionSource() }, indication = null, onClick = onOptions).testTag("clock-area"),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val corner = 24.dp
+    Box(
+        modifier
+            .then(
+                if (editMode) Modifier
+                    .drawBehind {
+                        drawRoundRect(
+                            Palette.yellow.copy(alpha = 0.6f), cornerRadius = CornerRadius(corner.toPx()),
+                            style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 7.dp.toPx()))),
+                        )
+                    }
+                    .clip(RoundedCornerShape(corner))
+                    .clickable(onClickLabel = "Change the clock", onClick = onOptions)
+                else Modifier,
+            )
+            .testTag("clock-area"),
     ) {
-        if (settings.showSky) {
-            SkyScene(clock.now, settings.motion, Modifier.fillMaxWidth().weight(0.34f).padding(top = 2.dp, bottom = 6.dp))
+        if (settings.showSky) SkyScene(clock.now, settings.motion, Modifier.matchParentSize())
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (settings.showSky) Spacer(Modifier.weight(0.3f))
+            val m = Modifier.fillMaxWidth().weight(if (settings.showSky) 0.7f else 1f)
+            when (settings.clockStyle) {
+                ClockStyle.DIGITAL -> DigitalClock(clock, settings.motion, m)
+                ClockStyle.ANALOG -> AnalogClock(clock, settings.motion, m)
+                ClockStyle.STACKED -> StackedClock(clock, settings.motion, m)
+            }
         }
-        val m = Modifier.fillMaxWidth().weight(if (settings.showSky) 0.66f else 1f)
-        when (settings.clockStyle) {
-            ClockStyle.DIGITAL -> DigitalClock(clock, settings.motion, m)
-            ClockStyle.ANALOG -> AnalogClock(clock, settings.motion, m)
-            ClockStyle.STACKED -> StackedClock(clock, settings.motion, m)
+        if (editMode) Row(
+            Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(50)).background(Palette.yellow)
+                .padding(horizontal = 10.dp, vertical = 5.dp).testTag("clock-edit"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Edit, null, tint = Palette.onAccent, modifier = Modifier.size(14.dp))
+            Text("Clock style", color = Palette.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp))
         }
     }
 }

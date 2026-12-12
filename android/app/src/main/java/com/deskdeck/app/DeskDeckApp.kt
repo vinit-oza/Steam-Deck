@@ -57,6 +57,7 @@ class DeskDeckApp : Application() {
                 override fun applyTile(page: Int, index: Int, tile: JsonObject) = repo.applyFromPc(page, index, tile)
             },
             incomingFiles = DownloadsFiles(this),
+            speedStore = com.deskdeck.app.files.PrefsSpeedStore(this),
         )
         val clipboard = getSystemService(ClipboardManager::class.java)
         val main = Handler(Looper.getMainLooper())
@@ -72,7 +73,7 @@ class DeskDeckApp : Application() {
         holdWifiDuringTransfers()
     }
 
-    /** While a file transfer runs, keep Wi-Fi out of power-save so it stays at full speed. */
+    /** While a file transfer or the speed test runs, keep Wi-Fi out of power-save so it stays at full speed. */
     @Suppress("DEPRECATION")
     private fun holdWifiDuringTransfers() {
         val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java) ?: return
@@ -86,7 +87,8 @@ class DeskDeckApp : Application() {
         if (locks.isEmpty()) return
         val cpu = getSystemService(android.os.PowerManager::class.java)?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "DeskDeck:transfer")?.apply { setReferenceCounted(false) }
         appScope.launch {
-            connection.transfers.map { l -> l.any { it.active } }.distinctUntilChanged().collect { busy ->
+            kotlinx.coroutines.flow.combine(connection.transfers.map { l -> l.any { it.active } }, connection.speedTest.map { it.running }) { a, b -> a || b }
+                .distinctUntilChanged().collect { busy ->
                 runCatching {
                     if (busy) { locks.forEach { runCatching { it.acquire() } }; cpu?.acquire(60 * 60 * 1000L) }
                     else { locks.forEach { if (it.isHeld) it.release() }; if (cpu?.isHeld == true) cpu.release() }

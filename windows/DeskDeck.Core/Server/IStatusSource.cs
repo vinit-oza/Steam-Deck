@@ -6,8 +6,9 @@ namespace DeskDeck.Core.Server;
 public sealed record Artwork(string Id, byte[] Jpeg);
 
 /// <summary>
-/// Live PC status shown on the phone: what's playing, volume and brightness.
-/// Snapshot shape: {"media":{...}|null, "volume":{"level":0.4,"muted":false}|null, "brightness":{"level":70}|null}.
+/// Live PC status shown on the phone: what's playing, volume, brightness and whether the microphone is muted.
+/// Snapshot shape: {"media":{...}|null, "volume":{"level":0.4,"muted":false}|null, "brightness":{"level":70}|null,
+/// "mic":{"muted":true}|null}.
 /// </summary>
 public interface IStatusSource
 {

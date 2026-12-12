@@ -219,7 +219,7 @@ internal sealed class PcStatusSource : IStatusSource, IDisposable
     private readonly MediaController _media;
     private readonly System.Threading.Timer _poll;
     private readonly System.Threading.Timer _debounce;
-    private volatile JsonObject? _volume, _brightness;
+    private volatile JsonObject? _volume, _brightness, _mic;
     private DateTimeOffset _lastBrightnessRead = DateTimeOffset.MinValue;
     private int _polling;
 
@@ -248,6 +248,13 @@ internal sealed class PcStatusSource : IStatusSource, IDisposable
         Kick();
     }
 
+    /// <summary>The microphone was just toggled from the phone: <paramref name="muted"/> is what Windows reported back.</summary>
+    public void MicChangedByUs(bool muted)
+    {
+        _mic = new JsonObject { ["muted"] = muted };
+        Kick();
+    }
+
     /// <summary>Brightness was just requested from the phone: show that value, and leave the slow monitor read for later.</summary>
     public void BrightnessSetByUs(int percent)
     {
@@ -265,6 +272,10 @@ internal sealed class PcStatusSource : IStatusSource, IDisposable
             var v = AudioController.Read();
             var vol = v == null ? null : new JsonObject { ["level"] = Math.Round(v.Value.level, 3), ["muted"] = v.Value.muted };
             if (!JsonNode.DeepEquals(vol, _volume)) { _volume = vol; changed = true; }
+            // So a mic tile on the phone shows on/off, also when it was changed on the PC (Teams, keyboard key, settings).
+            var m = MicController.ReadMuted();
+            var mic = m == null ? null : new JsonObject { ["muted"] = m.Value };
+            if (!JsonNode.DeepEquals(mic, _mic)) { _mic = mic; changed = true; }
             // DDC/CI reads are slow, so brightness is checked less often.
             if (DateTimeOffset.Now - _lastBrightnessRead > TimeSpan.FromSeconds(10))
             {
@@ -284,6 +295,7 @@ internal sealed class PcStatusSource : IStatusSource, IDisposable
         ["media"] = _media.Media,
         ["volume"] = _volume?.DeepClone(),
         ["brightness"] = _brightness?.DeepClone(),
+        ["mic"] = _mic?.DeepClone(),
     };
 
     public Artwork? Artwork() => _media.Art;

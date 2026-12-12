@@ -180,6 +180,7 @@ class InteropTest {
         assertEquals("Chrome", live.media!!.app)
         assertEquals(0.42f, live.volume!!, 0.001f)
         assertEquals(true, live.media!!.canNext)
+        withTimeout(10_000) { cm.live.first { it?.micMuted == true } }
         withTimeout(10_000) { cm.art.first { it?.first == "art1" } }
         assertEquals("sent", cm.control(PcControl.Volume(0.5f)).status)
         assertEquals("sent", cm.control(PcControl.Brightness(40)).status)
@@ -339,6 +340,25 @@ class InteropTest {
         assertEquals(full.detail, TransferState.DONE, full.state)
         assertEquals(sha(big), sha(File(phoneFiles, "movie.mkv")))
         println("DOWNLOAD 4 lanes: ${"%.0f".format(full.bytesPerSec / 1e6)} MB/s over localhost")
+
+        step("speed test: both ways with 1 and 4 connections; nothing is saved or listed; transfers then use the faster count")
+        val logBefore = log().size
+        val transfersBefore = cm.transfers.value
+        assertEquals(null, cm.runSpeedTest())
+        val speed = withTimeout(90_000) { cm.speedTest.first { !it.running && (it.result?.complete == true || it.error != null) } }
+        assertEquals(null, speed.error)
+        val sr = speed.result!!
+        println("SPEED TEST (localhost, MB/s): up 1=${"%.0f".format(sr.up1 / 1e6)} 4=${"%.0f".format(sr.up4 / 1e6)}, down 1=${"%.0f".format(sr.down1 / 1e6)} 4=${"%.0f".format(sr.down4 / 1e6)}; using ${sr.upLanes} up, ${sr.downLanes} down")
+        assertTrue(sr.up1 > 1e6 && sr.up4 > 1e6 && sr.down1 > 1e6 && sr.down4 > 1e6)
+        assertEquals(transfersBefore, cm.transfers.value)
+        assertEquals(logBefore, log().size)
+        assertTrue(inDir.listFiles()!!.none { it.name.startsWith("speed-test") || it.name.endsWith(".ddpart") })
+        assertTrue(phoneFiles.listFiles()!!.none { it.name.startsWith("speed-test") })
+        val afterFile = File(codeFile!!.parentFile, "after-test.bin").apply { writeBytes(ByteArray(9_000_000) { (it % 7).toByte() }) }
+        assertEquals(null, cm.sendFiles(listOf(DiskFile(afterFile))))
+        val afterTest = withTimeout(60_000) { cm.transfers.first { l -> l.first().name == "after-test.bin" && !l.first().active } }.first()
+        assertEquals(afterTest.detail, TransferState.DONE, afterTest.state)
+        assertEquals(sr.upLanes, afterTest.lanes)
 
         step("PC revokes the phone: live connection closes and reconnects are refused")
         host("revoke")

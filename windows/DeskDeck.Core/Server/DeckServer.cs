@@ -444,6 +444,29 @@ public sealed class DeckServer : IAsyncDisposable
                     finally { _sessions.TryRemove(offerId, out _); }
                     break;
                 }
+                case "test_up":
+                case "test_down":
+                {
+                    // Speed test: generated data that nobody saves, so it measures only the network and encryption.
+                    // It isn't listed as a transfer; the phone stops it after a few seconds.
+                    var id = Guid.NewGuid().ToString("N")[..12];
+                    var up = dir == "test_up";
+                    var s = new FileTransferSession(id, up, dev.Id, dev.Name, lanes, lane, _ => { }, life.Token);
+                    _sessions[id] = s;
+                    try
+                    {
+                        await lane.WriteJsonAsync(new JsonObject { ["t"] = "xfer_ready", ["id"] = id, ["xv"] = 2, ["lanes"] = s.LaneCount, ["test"] = true }, life.Token).ConfigureAwait(false);
+                        if (up) { await s.ReceiveAsync(new DiscardSink()).ConfigureAwait(false); break; }
+                        long size = Math.Clamp(Long(hello, "size"), 1, MaxSpeedTestBytes);
+                        var kind = await lane.ReadIdleAsync(life.Token).ConfigureAwait(false);
+                        var start = kind == XferLane.KindJson ? lane.LastJson() : null;
+                        if (start == null || Msg.OptStr(start, "t") != "start") throw new ProtocolException("bad_msg", "Expected start");
+                        var want = (start["lanes"] as JsonArray)?.Select(n => (n as JsonValue)?.TryGetValue<int>(out var i) == true ? i : -1).ToArray() ?? [0];
+                        await s.SendAsync([new OutgoingFile("speed-test", size, () => new PatternStream(size))], want).ConfigureAwait(false);
+                    }
+                    finally { _sessions.TryRemove(id, out _); }
+                    break;
+                }
                 default: throw new ProtocolException("bad_msg", "Unknown transfer direction");
             }
         }
@@ -457,6 +480,10 @@ public sealed class DeckServer : IAsyncDisposable
     private void Report(TransferUpdate u) => TransferChanged?.Invoke(u);
 
     private static int Int(JsonObject m, string key) => (m[key] as JsonValue)?.TryGetValue<int>(out var i) == true ? i : 0;
+    private static long Long(JsonObject m, string key) => (m[key] as JsonValue)?.TryGetValue<long>(out var i) == true ? i : 0;
+
+    /// <summary>Most a phone may ask for in one speed test run (it normally stops after a few seconds).</summary>
+    public const long MaxSpeedTestBytes = 4L << 30;
 
     /// <summary>Pause, resume or cancel a transfer shown in the PC app. <paramref name="op"/>: "pause", "resume" or "cancel".</summary>
     public bool ControlTransfer(string id, string op)

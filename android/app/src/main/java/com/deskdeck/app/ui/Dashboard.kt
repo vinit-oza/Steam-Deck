@@ -115,7 +115,7 @@ const val FIRST_TILE_PAGE = 2
 @Composable
 fun DeskDeckRoot(
     layouts: LayoutRepository, connection: ConnectionManager, display: DisplaySettingsRepository, requestLocalNetwork: () -> Unit,
-    clipboard: ClipboardHooks? = null, startPage: Int = HOME_PAGE,
+    clipboard: ClipboardHooks? = null, startPage: Int = HOME_PAGE, startEditing: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -123,7 +123,7 @@ fun DeskDeckRoot(
     val status by connection.status.collectAsState()
     val settings by display.settings.collectAsState()
     var showClockOptions by rememberSaveable { mutableStateOf(false) }
-    var editMode by rememberSaveable { mutableStateOf(false) }
+    var editMode by rememberSaveable { mutableStateOf(startEditing) }
     var editingPage by rememberSaveable { mutableStateOf(-1) }
     var editingIndex by rememberSaveable { mutableStateOf(-1) }
     var showPc by rememberSaveable { mutableStateOf(false) }
@@ -227,7 +227,7 @@ fun DeskDeckRoot(
                         }
                         if (landscape) {
                             Row(Modifier.fillMaxSize().testTag("home-page")) {
-                                ClockArea(settings, { showClockOptions = true }, Modifier.weight(0.40f).fillMaxHeight())
+                                ClockArea(settings, editMode, { showClockOptions = true }, Modifier.weight(0.40f).fillMaxHeight())
                                 Spacer(Modifier.width(16.dp))
                                 Column(Modifier.weight(0.60f).fillMaxHeight()) {
                                     media(Modifier.weight(0.64f).fillMaxWidth())
@@ -237,7 +237,7 @@ fun DeskDeckRoot(
                             }
                         } else {
                             Column(Modifier.fillMaxSize().testTag("home-page")) {
-                                ClockArea(settings, { showClockOptions = true }, Modifier.weight(0.40f).fillMaxWidth())
+                                ClockArea(settings, editMode, { showClockOptions = true }, Modifier.weight(0.40f).fillMaxWidth())
                                 media(Modifier.weight(0.36f).fillMaxWidth())
                                 Spacer(Modifier.height(10.dp))
                                 controls(Modifier.weight(0.24f).fillMaxWidth())
@@ -245,7 +245,7 @@ fun DeskDeckRoot(
                         }
                     } else {
                         val page = layout.pages.getOrNull(p - FIRST_TILE_PAGE) ?: return@HorizontalPager
-                        TileGrid(p - FIRST_TILE_PAGE, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize())
+                        TileGrid(p - FIRST_TILE_PAGE, page.tiles, grid.columns, pcAvailable, editMode, feedback, settings.motion, ::onTap, Modifier.fillMaxSize(), live = live)
                     }
                 }
                 PageIndicator(layout, pager.currentPage, onSelect = { scope.launch { pager.animateScrollToPage(it) } })
@@ -304,6 +304,7 @@ fun DeskDeckRoot(
     if (showFiles) {
         val ctx = androidx.compose.ui.platform.LocalContext.current
         val wifi = remember(pcAvailable) { runCatching { com.deskdeck.app.files.wifiLinkSummary(ctx) }.getOrNull() }
+        val speedTest by connection.speedTest.collectAsState()
         val controls = remember(connection) {
             object : TransferControls {
                 override fun pause(id: String) = connection.pauseTransfer(id)
@@ -313,7 +314,7 @@ fun DeskDeckRoot(
         }
         FilesSheet(transfers, if (pcAvailable) connection.fileTransferBlocker() else "Connect to your PC first.",
             onSend = { connection.sendFiles(it) }, onClear = { connection.clearFinishedTransfers() }, onClose = { showFiles = false },
-            controls = controls, wifi = wifi)
+            controls = controls, wifi = wifi, speed = speedTest, onSpeedTest = { connection.runSpeedTest() })
     }
     if (confirmReset) {
         AlertDialog(
@@ -476,7 +477,7 @@ fun statusLine(s: PcStatus): Pair<Color, String> = when (s) {
 }
 
 @Composable
-private fun TileGrid(page: Int, tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, motion: Boolean, onTap: (Int, Int, Tile) -> Unit, modifier: Modifier) {
+private fun TileGrid(page: Int, tiles: List<Tile>, columns: Int, pcAvailable: Boolean, editMode: Boolean, feedback: Feedback?, motion: Boolean, onTap: (Int, Int, Tile) -> Unit, modifier: Modifier, live: com.deskdeck.app.net.PcLive? = null) {
     val rows = tiles.chunked(columns)
     val gap = if (rows.size >= 4 || columns >= 4) 8.dp else 12.dp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -490,9 +491,11 @@ private fun TileGrid(page: Int, tiles: List<Tile>, columns: Int, pcAvailable: Bo
                         is Outcome.Failed -> Flash.Bad
                         is Outcome.Info -> Flash.None
                     } else Flash.None
+                    val lastTap = if (mine) when (feedback!!.outcome) { is Outcome.Done -> true; is Outcome.Failed -> false; is Outcome.Info -> null } else null
+                    val state = com.deskdeck.app.model.TileStates.of(tile.action, live, pcAvailable, lastTap)
                     key(tile.id) {
                         TileView(tile, index, pcAvailable, editMode, flash, if (mine) feedback!!.id else 0L, motion,
-                            onClick = { onTap(page, index, tile) }, modifier = Modifier.weight(1f).fillMaxHeight())
+                            onClick = { onTap(page, index, tile) }, modifier = Modifier.weight(1f).fillMaxHeight(), state = state)
                     }
                 }
                 // Keep cells the same width on a short last row.

@@ -8,7 +8,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -48,61 +50,53 @@ fun skyPhaseFor(hour: Int): SkyPhase = when (hour) {
 }
 
 /**
- * A small animated sky that follows the local time: a glowing sun that moves across the day with
- * turning rays and drifting clouds, a low orange sun at dawn and dusk, and a moon with twinkling
- * stars at night. Animated values are read only while drawing, so nothing recomposes per frame.
+ * An animated sky that follows the local time, drawn straight onto the page behind the clock (no card, no
+ * background of its own): a glowing sun that moves across the top with turning rays and drifting clouds, a low
+ * orange sun at dawn and dusk, and a moon with twinkling stars at night. Sun, moon and clouds stay in the top
+ * [band] of the area so the clock below stays readable; stars spread further and fade towards the bottom.
+ * Animated values are read only while drawing, so nothing recomposes per frame.
  */
 @Composable
-fun SkyScene(now: LocalDateTime, motion: Boolean, modifier: Modifier = Modifier) {
+fun SkyScene(now: LocalDateTime, motion: Boolean, modifier: Modifier = Modifier, band: Float = 0.42f) {
     val phase = skyPhaseFor(now.hour)
     val anim: State<Float> = if (motion) {
         rememberInfiniteTransition(label = "sky").animateFloat(0f, 1f, infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart), label = "t")
     } else remember { mutableFloatStateOf(0.15f) }
     val quality = LocalGlassQuality.current
-    val stars = remember { val r = Random(7); List(if (quality == GlassQuality.High) 26 else 14) { Triple(r.nextFloat(), r.nextFloat() * 0.8f, r.nextFloat()) } }
+    val stars = remember { val r = Random(7); List(if (quality == GlassQuality.High) 30 else 16) { Triple(r.nextFloat(), r.nextFloat() * 0.9f, r.nextFloat()) } }
     // Where the sun sits along its arc: 0 at 6:00, 1 at 18:00.
     val dayFrac = ((now.hour + now.minute / 60f) - 6f) / 12f
-    val shape = RoundedCornerShape(22.dp)
 
-    Box(modifier.clip(shape).glass(Color.White, shape, quality, 0.15f).testTag("sky-${phase.name.lowercase()}")) {
-        Canvas(Modifier.fillMaxSize()) {
+    Box(modifier.testTag("sky-${phase.name.lowercase()}")) {
+        if (phase == SkyPhase.NIGHT) Canvas(Modifier.fillMaxSize()) {
             val t = anim.value
-            drawRect(Brush.verticalGradient(skyColors(phase)))
+            stars.forEachIndexed { i, (sx, sy, seed) ->
+                val twinkle = 0.25f + 0.75f * abs(sin((t * 6f + seed * 6.28f + i) * PI.toFloat()))
+                val fade = 1f - 0.75f * sy // dimmer behind the clock
+                drawCircle(Color.White.copy(alpha = twinkle * fade * 0.85f), (1.1f + seed * 1.5f).dp.toPx(), Offset(sx * size.width, sy * size.height))
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().fillMaxHeight(band)) {
+            val t = anim.value
             when (phase) {
                 SkyPhase.DAY -> {
                     val c = sunCenter(dayFrac)
-                    drawSun(c, size.minDimension * 0.2f, t, Color(0xFFFDE68A), Palette.yellow)
-                    drawCloud(Offset(((t * 1.0f + 0.1f) % 1.3f - 0.15f) * size.width, size.height * 0.62f), size.minDimension * 0.17f, 0.75f)
-                    drawCloud(Offset(((t * 0.6f + 0.65f) % 1.3f - 0.15f) * size.width, size.height * 0.36f), size.minDimension * 0.12f, 0.5f)
+                    drawSun(c, size.minDimension * 0.17f, t, Color(0xFFFDE68A), Palette.yellow)
+                    drawCloud(Offset(((t * 1.0f + 0.1f) % 1.3f - 0.15f) * size.width, size.height * 0.62f), size.minDimension * 0.15f, 0.75f)
+                    drawCloud(Offset(((t * 0.6f + 0.65f) % 1.3f - 0.15f) * size.width, size.height * 0.34f), size.minDimension * 0.11f, 0.5f)
                 }
                 SkyPhase.DAWN, SkyPhase.DUSK -> {
-                    val x = if (phase == SkyPhase.DAWN) 0.22f else 0.78f
-                    val c = Offset(size.width * x, size.height * 0.88f)
-                    drawSun(c, size.minDimension * 0.26f, t, Color(0xFFFDE68A), Color(0xFFEAB308))
-                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Palette.yellow.copy(alpha = 0.10f)), startY = size.height * 0.6f))
+                    val x = if (phase == SkyPhase.DAWN) 0.2f else 0.8f
+                    drawSun(Offset(size.width * x, size.height * 0.8f), size.minDimension * 0.2f, t, Color(0xFFFDE68A), Color(0xFFEAB308))
                 }
-                SkyPhase.NIGHT -> {
-                    stars.forEachIndexed { i, (sx, sy, seed) ->
-                        val twinkle = 0.25f + 0.75f * abs(sin((t * 6f + seed * 6.28f + i) * PI.toFloat()))
-                        drawCircle(Color.White.copy(alpha = twinkle), (1.2f + seed * 1.6f).dp.toPx(), Offset(sx * size.width, sy * size.height))
-                    }
-                    drawMoon(Offset(size.width * 0.8f, size.height * 0.42f), size.minDimension * 0.2f, t)
-                }
+                SkyPhase.NIGHT -> drawMoon(Offset(size.width * 0.82f, size.height * 0.45f), size.minDimension * 0.18f, t)
             }
         }
         Text(
-            phase.greeting, color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 14.dp, vertical = 10.dp),
+            phase.greeting, color = Palette.textDim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 6.dp, vertical = 4.dp),
         )
     }
-}
-
-private fun skyColors(p: SkyPhase) = when (p) {
-    // Black glass skies; only the sun brings a touch of yellow.
-    SkyPhase.DAY -> listOf(Color(0xCC1A1A1A), Color(0x99141414), Color(0x660F0F0F))
-    SkyPhase.DAWN -> listOf(Color(0xCC121212), Color(0xAA141414), Color(0x99211C0A))
-    SkyPhase.DUSK -> listOf(Color(0xCC121212), Color(0xAA141414), Color(0x99211C0A))
-    SkyPhase.NIGHT -> listOf(Color(0xDD050505), Color(0xBB0A0A0A), Color(0x99101010))
 }
 
 private fun DrawScope.sunCenter(dayFrac: Float): Offset {

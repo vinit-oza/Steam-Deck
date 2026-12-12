@@ -24,7 +24,7 @@ internal sealed class WindowsExecutor(IDeckStore store, MediaController? media =
         BrightnessSetAction b => SetBrightness(b.Percent),
         LaunchAction l => Launch(l.AppId),
         OpenUrlAction u => OpenUrl(u.Url),
-        MicToggleAction => ToggleMic(),
+        MicToggleAction => ToggleMic(status),
         _ => ActionResult.Failed("Unsupported action"),
     };
 
@@ -129,10 +129,11 @@ internal sealed class WindowsExecutor(IDeckStore store, MediaController? media =
         }
     }
 
-    private static ActionResult ToggleMic()
+    private static ActionResult ToggleMic(PcStatusSource? status)
     {
         var (muted, error) = MicController.Toggle();
         if (error != null) return ActionResult.Failed(error);
+        if (muted != null) status?.MicChangedByUs(muted.Value);
         return muted == true
             ? new ActionResult("sent", "PC microphone is now MUTED (checked with Windows).")
             : new ActionResult("sent", "PC microphone is now ON (checked with Windows).");

@@ -51,3 +51,21 @@ private fun wifiInfo(context: Context): WifiInfo? = runCatching {
         context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.takeIf { it.networkId != -1 }
     }
 }.getOrNull()
+
+/** Keeps the last speed test in the app's private settings. */
+class PrefsSpeedStore(context: Context) : com.deskdeck.app.net.SpeedStore {
+    private val prefs = context.getSharedPreferences("transfer", Context.MODE_PRIVATE)
+
+    override fun load(): com.deskdeck.app.net.SpeedResult? {
+        if (!prefs.contains("up1")) return null
+        return com.deskdeck.app.net.SpeedResult(
+            prefs.getFloat("up1", 0f).toDouble(), prefs.getFloat("up4", 0f).toDouble(),
+            prefs.getFloat("down1", 0f).toDouble(), prefs.getFloat("down4", 0f).toDouble(), prefs.getLong("at", 0),
+        ).takeIf { it.complete }
+    }
+
+    override fun save(r: com.deskdeck.app.net.SpeedResult) {
+        prefs.edit().putFloat("up1", r.up1.toFloat()).putFloat("up4", r.up4.toFloat()).putFloat("down1", r.down1.toFloat())
+            .putFloat("down4", r.down4.toFloat()).putLong("at", r.atMs).apply()
+    }
+}

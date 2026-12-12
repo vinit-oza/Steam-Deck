@@ -1,4 +1,4 @@
-# DeskDeck (version 1.6)
+# DeskDeck (version 1.7)
 
 Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
 page, up to 8 swipeable pages). Tiles can run
@@ -118,8 +118,8 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
   this tile*. **Done** to leave Edit mode.
 * Phone tile types: *Phone app* (any app with a launcher icon), *Phone link* (https, mailto:, tel:,
   geo:, or an app's own link; file/content/intent/javascript links are refused).
-* Tap the **clock** for clock options: *Digital*, *Analog* or *Stacked* style, the time-of-day
-  **sky** above it (sun moving across the day, sunset colours, moon and twinkling stars at night),
+* In **Edit** mode, tap the **clock** for clock options: *Digital*, *Analog* or *Stacked* style, the time-of-day
+  **sky** behind it (sun moving across the day, sunset colours, moon and twinkling stars at night),
   and **Motion effects** (drifting glow, rolling digits, tile wiggle in Edit mode). Turn motion off on
   the oldest phones or to save battery on an always-on desk clock.
 * PC tile types: *PC website* (type e.g. `www.youtube.com`; it opens in the PC's default browser;
@@ -134,6 +134,42 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
   elevates). The phone shows "blocked" when the companion can detect that.
 * Ctrl+Alt+Delete and Win+L are refused: Windows reserves them.
 
+### New in 1.7
+**Wi-Fi speed test.** Files → **Test speed** measures the network alone for about 20 seconds: phone → PC
+and PC → phone, each with 1 and with 4 connections. The data is generated on the fly and nothing is saved
+on either side, so your phone's storage speed doesn't count. Afterwards DeskDeck uses whichever was
+faster for real transfers (4 only if it was more than 3% faster), and remembers it. Until you run it, big
+transfers use 4 connections as in 1.6. How to read the result:
+* Close to the "up to about … MB/s on this link" line: Wi-Fi is the limit. Get the phone nearer the
+  router, use 5 GHz, or put the PC on an Ethernet cable.
+* Far below that line: something between phone and PC (a PC on Wi-Fi, a busy or old router, a Wi-Fi
+  extender) is the limit.
+* The test is fast but real transfers are much slower: the phone's storage is the limit (common on
+  older phones, especially when receiving).
+* The speed test needs both apps on 1.7. A 1.6 PC answers "Update DeskDeck on the PC".
+
+**DeskDeck logo on Windows.** `DeskDeckCompanion.exe` now has its own icon (a yellow clock over a grid of
+tiles, the same idea as the phone's app icon) in Explorer, the taskbar, Alt+Tab, the tray and the window's
+title bar. It's drawn by `windows/tools/make_icon.py`, with simpler artwork for the small tray sizes.
+
+**Tiles show what's happening.**
+* **Mute PC mic** shows *Mic on* (green, mic icon) or *Mic muted* (yellow, crossed-out mic). This is what
+  Windows reports for the default microphone, read about once a second, so it also changes when you mute
+  from Teams, a keyboard key or Windows settings.
+* **Play / Pause** shows *Playing* or *Paused* (or *Nothing playing*) and its icon matches.
+* **Next / Previous / Stop** show the song that's playing now, so you see the track change after a tap.
+* **Mute** shows *Sound on* / *Sound muted*; **Volume up/down** show the volume.
+* Keyboard shortcuts, apps and links can't be checked, so those tiles show *Sent* (or *Opened* for phone
+  tiles) for a few seconds after a tap, or *Didn't work* if it failed. *Sent* means Windows accepted the
+  keys, not that the app did something.
+
+**Clock and sky are one scene.** The sky (sun, clouds, moon and stars) is now drawn straight behind the
+clock with no grey card, so the time and the weather animation sit together on the page background.
+
+**Change the clock only in Edit mode.** Tapping the clock does nothing now. Tap **Edit** in the top bar:
+the clock gets a dashed outline and a **Clock style** label; tap it to choose Digital, Analog or Stacked,
+the sky and motion. Tap **Done** and the clock is locked again.
+
 ### New in 1.6
 **Install both new builds.** File transfer changed in 1.6, so a 1.6 phone and a 1.5 PC (or the other way
 round) can still connect and use tiles, but Files says "Update DeskDeck on the PC/phone to 1.6".
@@ -147,8 +183,9 @@ apps using the most memory, with all of an app's processes added together. Up ti
 * Transfers of 8 MB or more now run over **4 parallel encrypted connections** instead of one. The
   encryption work is spread over several CPU cores on both sides, and a short Wi-Fi hiccup on one
   connection no longer stalls the others.
-* The phone no longer fixes its network buffer sizes. In 1.5 those fixed sizes were the most likely
-  reason for your ~105 Mbps: they stop Android from growing its buffers to suit a fast Wi-Fi link.
+* The phone no longer fixes its network buffer sizes, so Android sizes them for the link. (In 1.6 I said
+  the fixed sizes were the likely reason for ~105 Mbps. That was wrong: at that speed they weren't the
+  limit. The speed test in 1.7 shows what really is.)
 * Speed is shown in **MB/s** with Mbps in brackets, e.g. "71.0 MB/s (568 Mbps)", plus time left; a
   finished transfer shows its average. 1 MB/s = 8 Mbps, so 900 Mbps is about 112 MB/s.
 * The phone's Files screen shows its Wi-Fi link, e.g. "Wi-Fi 6 · 5 GHz · link 1201 Mbps, up to about

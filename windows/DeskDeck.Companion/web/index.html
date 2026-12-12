@@ -24,8 +24,8 @@ svg.i.f{fill:currentColor;stroke:none}
 /* sidebar */
 .side{display:flex;flex-direction:column;padding:20px 12px 14px;border-right:1px solid var(--line);background:rgba(12,12,12,.55);backdrop-filter:var(--blur)}
 .brand{display:flex;gap:12px;align-items:center;padding:4px 10px 22px}
-.logo{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:#0d0d0d;border:1px solid rgba(250,204,21,.35);box-shadow:0 6px 18px rgba(250,204,21,.10)}
-.logo svg{width:20px;height:20px;stroke:var(--accent)}
+.logo{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(#1e1e1e,#080808);border:1px solid rgba(255,255,255,.13);box-shadow:0 6px 18px rgba(250,204,21,.10)}
+.logo svg{width:30px;height:30px}
 .brand b{display:block;font-size:15px;letter-spacing:.2px}
 .brand span{font-size:12px;color:var(--muted)}
 .nav{display:flex;flex-direction:column;gap:2px}
@@ -185,7 +185,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 <body>
 <div class="app">
   <aside class="side">
-    <div class="brand"><div class="logo"><svg viewBox="0 0 24 24" class="i"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 10h2M14 10h2M8 14h8"/></svg></div><div><b>DeskDeck</b><span>Companion</span></div></div>
+    <div class="brand"><div class="logo"><svg viewBox="40 20 176 226" aria-hidden="true"><circle cx="128" cy="76" r="44" fill="none" stroke="#FACC15" stroke-width="13"/><path d="M128 50V76L148 90" fill="none" stroke="#FACC15" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/><g fill="rgba(255,255,255,.2)"><rect x="56" y="140" width="44" height="44" rx="9"/><rect x="111" y="140" width="44" height="44" rx="9"/><rect x="56" y="195" width="44" height="44" rx="9"/><rect x="166" y="195" width="44" height="44" rx="9"/></g><rect x="166" y="140" width="44" height="44" rx="9" fill="#FACC15"/><rect x="111" y="195" width="44" height="44" rx="9" fill="#22C55E"/></svg></div><div><b>DeskDeck</b><span>Companion</span></div></div>
     <nav class="nav" id="nav"></nav>
     <div class="grow"></div>
     <button class="btn ghost" id="exitBtn" style="justify-content:flex-start;margin:0 0 6px"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v9M7.5 6.5a7 7 0 1 0 9 0"/></svg>Exit DeskDeck</button>

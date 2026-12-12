@@ -78,6 +78,7 @@ while ((line = Console.ReadLine()) != null)
         case "pair": File.WriteAllText(codeFile, pairing.Start()); break;
         case "media":
             status.Set("volume", new System.Text.Json.Nodes.JsonObject { ["level"] = 0.42, ["muted"] = false });
+            status.Set("mic", new System.Text.Json.Nodes.JsonObject { ["muted"] = true });
             status.Set("media", new System.Text.Json.Nodes.JsonObject
             {
                 ["title"] = "Taare", ["artist"] = "Test Artist", ["app"] = "Chrome", ["playing"] = true,

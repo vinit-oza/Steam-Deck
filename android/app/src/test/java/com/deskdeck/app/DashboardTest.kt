@@ -116,6 +116,11 @@ class DashboardTest {
     }
 
     @Test fun clockStylesAndSkyCanBeChanged() {
+        // Outside Edit mode a tap on the clock does nothing.
+        compose.onNodeWithTag("clock-area").performClick()
+        compose.onNodeWithTag("clock-options").assertDoesNotExist()
+        compose.onNodeWithTag("edit-toggle").performClick()
+        compose.onNodeWithTag("clock-edit").assertIsDisplayed()
         compose.onNodeWithTag("clock-area").performClick()
         compose.onNodeWithTag("style-ANALOG").performClick()
         compose.onNodeWithTag("style-STACKED").performClick()

@@ -395,18 +395,18 @@ public class FeatureTests : IAsyncLifetime
     }
 
     /// <summary>Opens a transfer the way the phone does: lane 0, then the other lanes joining it.</summary>
-    private async Task<PhoneXfer> OpenAsync(string id, byte[] psk, string dir, int lanes, string? offer = null)
+    private async Task<PhoneXfer> OpenAsync(string id, byte[] psk, string dir, int lanes, string? offer = null, long size = 0)
     {
         var conns = new List<TestClient>();
         var c0 = await TestClient.ConnectAsync(_server.BoundPort);
         conns.Add(c0);
-        var (main, first) = await c0.XferAsync(id, psk, dir, offer, lanes);
+        var (main, first) = await c0.XferAsync(id, psk, dir, offer, lanes, size: size);
         Assert.Equal("xfer_ready", Msg.Str(first, "t"));
         Assert.Equal(2, first["xv"]!.GetValue<int>());
         var xid = Msg.Str(first, "id");
         int n = first["lanes"]!.GetValue<int>();
         var ups = new List<TransferUpdate>();
-        var s = new FileTransferSession(xid, dir == "down", id, "Test phone", n, main!, u => { lock (ups) ups.Add(u); }, CancellationToken.None, "on the phone", "on the PC");
+        var s = new FileTransferSession(xid, dir is "down" or "test_down", id, "Test phone", n, main!, u => { lock (ups) ups.Add(u); }, CancellationToken.None, "on the phone", "on the PC");
         for (int k = 1; k < n; k++)
         {
             var ck = await TestClient.ConnectAsync(_server.BoundPort);
@@ -488,6 +488,47 @@ public class FeatureTests : IAsyncLifetime
         }
         Assert.Empty(Directory.GetFiles(_incoming, "*.ddpart", SearchOption.AllDirectories));
         await WaitFor(() => { lock (_updates) return _updates.Count(u => u.Incoming && u.State == "done") == 2; });
+    }
+
+    [Fact]
+    public async Task SpeedTestUploadIsNeitherSavedNorListed()
+    {
+        var (id, psk) = await PairAsync();
+        using var ctl = await SessionAsync(id, psk);
+        using (var x = await OpenAsync(id, psk, "test_up", 4))
+        {
+            Assert.Equal(4, x.Lanes.Length);
+            var saved = await x.S.SendAsync([new OutgoingFile("speed-test", 20_000_000, () => new PatternStream(20_000_000))], x.Lanes);
+            Assert.Equal(["speed-test"], saved!.Select(n => n!.GetValue<string>()));
+        }
+        Assert.True(!Directory.Exists(_incoming) || Directory.GetFiles(_incoming, "*", SearchOption.AllDirectories).Length == 0);
+        await Task.Delay(200);
+        lock (_updates) Assert.Empty(_updates);
+    }
+
+    [Fact]
+    public async Task SpeedTestDownloadSendsGeneratedDataAndCanBeStopped()
+    {
+        var (id, psk) = await PairAsync();
+        using var ctl = await SessionAsync(id, psk);
+        using (var x = await OpenAsync(id, psk, "test_down", 2, size: 3_000_000))
+        {
+            await x.S.SendStartAsync(x.Lanes);
+            var sink = new MemorySink();
+            Assert.Equal(["speed-test"], await x.S.ReceiveAsync(sink, x.Lanes));
+            Assert.Equal(3_000_000, sink.Files["speed-test"].Length);
+        }
+        // A long run the phone stops after a moment, as the real speed test does.
+        using (var x = await OpenAsync(id, psk, "test_down", 4, size: DeckServer.MaxSpeedTestBytes))
+        {
+            await x.S.SendStartAsync(x.Lanes);
+            var recv = x.S.ReceiveAsync(new DiscardSink(), x.Lanes);
+            await WaitFor(() => { lock (x.Updates) return x.Updates.Count > 0 && x.Updates[^1].Bytes > 20_000_000; });
+            Assert.True(x.S.Cancel());
+            await recv.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("cancelled", x.Last().State);
+        }
+        lock (_updates) Assert.Empty(_updates);
     }
 
     [Fact]

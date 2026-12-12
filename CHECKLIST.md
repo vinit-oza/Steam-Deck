@@ -1,4 +1,4 @@
-# DeskDeck 1.6: test it yourself
+# DeskDeck 1.7: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
@@ -45,7 +45,7 @@ Windows version you used.
 - [ ] E2. Pair again (B2–B3). Then phone → pill → **Forget this PC**: message *Forgotten on both the phone and the PC*; the phone disappears from the PC's list; the pill says `PC: not paired`.
 
 ## G. Look and feel
-- [ ] G1. Tap the clock → try Digital, Analog and Stacked. The choice is kept after restarting the app.
+- [ ] G1. Tap **Edit**, then the clock → try Digital, Analog and Stacked. The choice is kept after restarting the app.
 - [ ] G2. Sky: by day a glowing sun with turning rays and drifting clouds; around 5–7 am / 5–8 pm a low orange sun; at night a moon with twinkling stars. (Change the phone's time to check quickly, then set it back.)
 - [ ] G3. Tiles: press bounces, the icon pops, a light sweeps across, and a green/red ring fades after the result. In Edit mode the tiles wiggle gently.
 - [ ] G4. Turn *Motion effects* off: the screen becomes still (sky stays as a picture, no wiggle) and taps still work.
@@ -119,6 +119,17 @@ Windows version you used.
 - [ ] O10. Connect over the USB cable instead of Wi-Fi: Files says it needs Wi-Fi; nothing is sent.
 - [ ] O11. Close the DeskDeck window (X) and check Task Manager: the "msedgewebview2" processes under DeskDeck go away and memory drops; reopening from the tray works.
 
+## Q. Speed test, logo, live tiles, clock (1.7)
+Install **both** 1.7 builds first.
+- [ ] Q1. Phone → Files → **Test speed**. It runs about 20 s and shows Phone → PC and PC → phone in MB/s, and which connection count it will use. Please send me a screenshot of that card (it also shows your Wi-Fi line).
+- [ ] Q2. Send the same 1 GB video as before. Compare its MB/s with the test result. Much slower than the test = the phone's storage is the limit.
+- [ ] Q3. Windows: `DeskDeckCompanion.exe` shows the DeskDeck icon in Explorer, the taskbar and the tray (not the generic window icon). If Explorer still shows the old one, it's Windows' icon cache: rename the file or restart Explorer.
+- [ ] Q4. Tap **Mute PC mic**: the tile switches between *Mic on* and *Mic muted*. Mute the mic another way (Teams, keyboard key, Windows sound settings): the tile follows within a second or two.
+- [ ] Q5. Play something on the PC. **Play / Pause** shows *Playing* / *Paused* and its icon changes. **Next track** shows the new song name after a tap.
+- [ ] Q6. A keyboard-shortcut tile shows *Sent* for a few seconds after a tap.
+- [ ] Q7. Home: the sky (sun/clouds by day, moon/stars at night) sits behind the clock with no grey box. Check at night too.
+- [ ] Q8. Tap the clock: nothing happens. Tap **Edit**: the clock gets a dashed outline and "Clock style"; tap it to change the style. Tap **Done**: tapping the clock does nothing again.
+
 ## P. RAM, faster transfers, rotate, smooth sliders (1.6)
 Install **both** 1.6 builds first.
 - [ ] P1. PC stats: the RAM card shows "X GB used", "of Y GB", "Z GB free" and a %, close to Task Manager → Memory. Tap it: the details list (available, cached, committed, processes, DDR type/speed/slots) and the top apps roughly match Task Manager.
@@ -143,7 +154,7 @@ Install **both** 1.6 builds first.
 
 | Check | Result |
 |---|---|
-| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.6 MB) and Android lint has no errors (warnings only) | Passed |
+| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.6 MB) and Android lint has no errors (warnings only) | Passed (1.7) |
 | Windows companion builds as a self-contained win-x64 exe | Passed (built on Linux; **not run on Windows**) |
 | 39 server tests (xUnit), including website address rules and the new action types,: pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
 | Phone connection code vs. the real Windows server code (TestHost records actions instead of pressing keys): wrong code, pair, connect, hotkey/media/launch, PC drops link, PC website, mic toggle, offline taps not sent, reconnect with no replay, pause/resume, revoke, re-pair, forget | Passed |
@@ -166,9 +177,15 @@ Install **both** 1.6 builds first.
 | 1.6: phone previews (RAM card and details, Files with pause/stop and Wi-Fi line, portrait Home, tiles, stats and Files) and Windows window (Clipboard sync card, Files with controls) rendered | Looked right; **not run** on a real phone or Windows |
 | 1.6: Windows RAM details (memory type/speed via WMI, top apps), link speed detection, tray clipboard item, brightness worker | **Untested**: needs real Windows |
 | 1.6: slider smoothness and rotate button on a real touch screen | **Untested**: needs P9–P11 |
+| 1.7: speed test sessions on the PC: generated data is neither saved nor listed, a long run can be stopped (2 new server tests, 59 in total) | Passed |
+| 1.7: phone code vs. real server code: the speed test runs all four measurements, saves nothing on either side, adds nothing to the transfer list, and the next upload uses the connection count it picked; mic state from the PC reaches the phone | Passed. On this machine (localhost) it measured about 1.4–1.7 GB/s with 1 connection and 2.8–3.5 GB/s with 4. That only shows the test works; it says nothing about your Wi-Fi |
+| 1.7: tile states (mic, play/pause, track, volume, "Sent"/"Didn't work", nothing for offline tiles) and the connection-count choice: model tests | Passed |
+| 1.7: Windows icon is inside the built exe (9 sizes, checked by reading the exe's resources) and drawn on a light background without see-through holes | Passed; **not seen** in real Explorer |
+| 1.7: phone previews (merged clock and sky, Edit mode clock outline, live tiles, Files with the speed card in its three states) and the Windows sidebar logo | Looked right; **not run** on a real phone or Windows |
+| 1.7: real Wi-Fi speed test, Windows mic state reading (Core Audio), tray icon at 125–150% scaling | **Untested**: needs Q1–Q4 |
 | USB cable on real hardware (adb reverse) | **Untested** with a real phone; the phone side of it is the localhost path tested above |
 | Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
-| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
+| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button, 1.7 clock changes only in Edit mode) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |
 | On real Windows (SendInput, mic mute via Windows audio API, browser opening, DPAPI, tray, new dark UI, QR display) | **Untested** |
 | New phone visuals (clock styles, sky, animations) on a screen | **Untested**: compiled only, no emulator or screenshot tool here |

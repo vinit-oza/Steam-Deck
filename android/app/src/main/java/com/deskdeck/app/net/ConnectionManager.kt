@@ -56,6 +56,8 @@ class ConnectionManager(
     private val tryUsb: () -> Boolean = { true },
     /** Saves files the PC sends. Null: files from the PC are declined. */
     private val incomingFiles: IncomingFiles? = null,
+    /** Keeps the speed test result, which decides how many connections transfers use. */
+    private val speedStore: SpeedStore = SpeedStore.Memory(),
 ) {
     private val _stats = MutableStateFlow<PcStats?>(null)
     /** PC performance numbers while the stats page is showing. */
@@ -69,6 +71,9 @@ class ConnectionManager(
     /** Recent file transfers, newest first. */
     val transfers: StateFlow<List<Transfer>> = _transfers.asStateFlow()
     private val transferLock = Mutex()
+    private val _speedTest = MutableStateFlow(SpeedTestState(result = speedStore.load()))
+    /** The Wi-Fi speed test: running step, results, or why it failed. */
+    val speedTest: StateFlow<SpeedTestState> = _speedTest.asStateFlow()
 
     private val _status = MutableStateFlow<PcStatus>(PcStatus.NotPaired)
     val status: StateFlow<PcStatus> = _status.asStateFlow()
@@ -243,7 +248,8 @@ class ConnectionManager(
             transferLock.withLock {
                 if (id in cancelledEarly) { finishEarly(id, false, files.first().name, files.size, total); return@withLock }
                 try {
-                    FileTransfer.upload(s.host, pc.port, pc.deviceId, pc.psk, files, id, ::update, onSession = { onSession(id, it) })
+                    FileTransfer.upload(s.host, pc.port, pc.deviceId, pc.psk, files, id, ::update, onSession = { onSession(id, it) },
+                        lanes = FileTransfer.lanesFor(total, speedStore.load()?.upLanes ?: 4))
                 } catch (e: Exception) {
                     val last = _transfers.value.firstOrNull { it.id == id }
                     update((last ?: Transfer(id, false, files.first().name, 0, files.size, 0, total, 0.0, TransferState.FAILED))
@@ -272,12 +278,52 @@ class ConnectionManager(
         transferLock.withLock {
             if (id in cancelledEarly) { s.declineOffer(id, "Cancelled on the phone."); finishEarly(id, true, first, files.size, total); return@withLock }
             try {
-                FileTransfer.download(s.host, pc!!.port, pc.deviceId, pc.psk, id, total, sink!!, id, ::update, onSession = { onSession(id, it) })
+                FileTransfer.download(s.host, pc!!.port, pc.deviceId, pc.psk, id, total, sink!!, id, ::update, onSession = { onSession(id, it) },
+                    lanes = FileTransfer.lanesFor(total, speedStore.load()?.downLanes ?: 4))
             } catch (e: Exception) {
                 val last = _transfers.value.firstOrNull { it.id == id }
                 update((last ?: Transfer(id, true, first, 0, files.size, 0, total, 0.0, TransferState.FAILED)).copy(state = TransferState.FAILED, detail = failure(e), bytesPerSec = 0.0))
             } finally { sessions.remove(id) }
         }
+    }
+
+    /**
+     * Measures Wi-Fi speed both ways with one and four connections (about 20 seconds, nothing saved), then keeps
+     * the result so later transfers use whichever was faster. Returns why it can't start, or null when started.
+     */
+    fun runSpeedTest(): String? {
+        fileTransferBlocker()?.let { return it }
+        if (_speedTest.value.running) return null
+        if (_transfers.value.any { it.active }) return "Wait for the current transfer to finish."
+        val s = session ?: return "Connect to your PC first."
+        val pc = store.load() ?: return "Not paired."
+        val previous = speedStore.load()
+        _speedTest.value = SpeedTestState(running = true, step = "Starting…", result = SpeedResult())
+        scope.launch(Dispatchers.IO) {
+            transferLock.withLock {
+                var r = SpeedResult()
+                try {
+                    for ((upload, lanes) in listOf(true to 1, true to 4, false to 1, false to 4)) {
+                        val step = (if (upload) "Phone → PC" else "PC → phone") + if (lanes == 1) ", 1 connection" else ", $lanes connections"
+                        _speedTest.value = _speedTest.value.copy(step = step, live = 0.0, result = r)
+                        val bps = FileTransfer.measure(s.host, pc.port, pc.deviceId, pc.psk, upload, lanes) { v -> _speedTest.value = _speedTest.value.copy(live = v) }
+                        if (bps <= 0.0) throw java.io.IOException("The test connection dropped. Check the Wi-Fi and try again.")
+                        r = when { upload && lanes == 1 -> r.copy(up1 = bps); upload -> r.copy(up4 = bps); lanes == 1 -> r.copy(down1 = bps); else -> r.copy(down4 = bps) }
+                    }
+                    r = r.copy(atMs = clock())
+                    speedStore.save(r)
+                    _speedTest.value = SpeedTestState(result = r)
+                } catch (e: Exception) {
+                    val why = when {
+                        e is ProtocolError && e.code == "bad_msg" -> "Update DeskDeck on the PC to 1.7 or newer to run the speed test."
+                        e is ProtocolError && e.code == "update" -> e.message
+                        else -> failure(e)
+                    }
+                    _speedTest.value = SpeedTestState(result = previous, error = why)
+                }
+            }
+        }
+        return null
     }
 
     private val sessions = java.util.concurrent.ConcurrentHashMap<String, TransferSession>()

@@ -76,6 +76,8 @@ fun TileView(
     motion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Live state from the PC (mic muted, playing…) or the last tap's result, shown under the name. */
+    state: com.deskdeck.app.model.TileState? = null,
 ) {
     val quality = LocalGlassQuality.current
     val shape = RoundedCornerShape(22.dp)
@@ -109,6 +111,9 @@ fun TileView(
         else -> tile.label.ifBlank { "Untitled" }
     }
     val where = when { action == null -> ""; action.runsOnPc -> "PC"; else -> "PHONE" }
+    val live = state?.takeIf { !editMode && !offline }
+    val stateColor = when (live?.on) { true -> Palette.ok; false -> Palette.bad; null -> tint }
+    val iconTint = if (live?.on != null) stateColor else tint
 
     Box(
         modifier
@@ -144,7 +149,7 @@ fun TileView(
                 }
                 onClick()
             }
-            .semantics { contentDescription = "Tile ${index + 1}: $title${if (where.isNotEmpty()) ", runs on $where" else ""}${if (offline) ", PC offline" else ""}" }
+            .semantics { contentDescription = "Tile ${index + 1}: $title${if (where.isNotEmpty()) ", runs on $where" else ""}${if (offline) ", PC offline" else ""}${live?.let { ", ${it.text}" } ?: ""}" }
             .testTag("tile-$index"),
     ) {
       // Smaller cells (3×4 grids, small phones) get a tighter layout so labels stay readable.
@@ -154,14 +159,21 @@ fun TileView(
             Box(
                 Modifier.size(if (compact) 34.dp else 46.dp).graphicsLayer { scaleX = iconPop.value; scaleY = iconPop.value }
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = if (action == null) 0.08f else 0.14f)),
+                    .background(iconTint.copy(alpha = if (action == null) 0.08f else if (live?.on != null) 0.20f else 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(if (action == null) Icons.Rounded.Add else TileIcons.get(tile.icon), contentDescription = null, tint = if (action == null) Palette.textDim else tint, modifier = Modifier.size(if (compact) 20.dp else 26.dp))
+                Icon(if (action == null) Icons.Rounded.Add else TileIcons.get(live?.icon ?: tile.icon), contentDescription = null, tint = if (action == null) Palette.textDim else iconTint, modifier = Modifier.size(if (compact) 20.dp else 26.dp))
             }
             Spacer(Modifier.weight(1f))
-            Text(title, color = if (action == null) Palette.textDim else Palette.text, fontSize = if (compact) 14.sp else 17.sp, lineHeight = if (compact) 16.sp else 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (!compact) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = if (action == null) Palette.textDim else Palette.text, fontSize = if (compact) 14.sp else 17.sp, lineHeight = if (compact) 16.sp else 20.sp, fontWeight = FontWeight.SemiBold, maxLines = if (compact && live != null) 1 else 2, overflow = TextOverflow.Ellipsis)
+            if (live != null) {
+                // Live state (e.g. "Mic muted", "Playing", the current song) or "Sent" after a tap.
+                Row(Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 4.dp).testTag("tile-state-$index"), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(stateColor))
+                    Text(live.text, color = if (live.on == null) Palette.textDim else stateColor, fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+                }
+            } else if (!compact) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (where.isNotEmpty()) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(if (where == "PC") (if (pcAvailable) Palette.ok else Palette.warn) else tint))
                     Text("  $where", color = Palette.textDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
