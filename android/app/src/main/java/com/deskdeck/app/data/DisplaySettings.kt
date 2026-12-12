@@ -15,6 +15,8 @@ data class DisplaySettings(
     val motion: Boolean = true,
     /** Share copied text with the PC (off until the user turns it on). */
     val clipboardSync: Boolean = false,
+    /** Upright (portrait) instead of sideways (landscape, the default for a desk stand). */
+    val portrait: Boolean = false,
 )
 
 class DisplaySettingsRepository(context: Context) {
@@ -27,11 +29,12 @@ class DisplaySettingsRepository(context: Context) {
         showSky = prefs.getBoolean("showSky", true),
         motion = prefs.getBoolean("motion", true),
         clipboardSync = prefs.getBoolean("clipboardSync", false),
+        portrait = prefs.getBoolean("portrait", false),
     )
 
     fun update(transform: (DisplaySettings) -> DisplaySettings) {
         val n = transform(_settings.value)
         _settings.value = n
-        prefs.edit().putString("clockStyle", n.clockStyle.name).putBoolean("showSky", n.showSky).putBoolean("motion", n.motion).putBoolean("clipboardSync", n.clipboardSync).apply()
+        prefs.edit().putString("clockStyle", n.clockStyle.name).putBoolean("showSky", n.showSky).putBoolean("motion", n.motion).putBoolean("clipboardSync", n.clipboardSync).putBoolean("portrait", n.portrait).apply()
     }
 }

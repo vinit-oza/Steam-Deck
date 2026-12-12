@@ -76,13 +76,20 @@ class DeskDeckApp : Application() {
     @Suppress("DEPRECATION")
     private fun holdWifiDuringTransfers() {
         val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java) ?: return
-        val mode = if (Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        val lock = runCatching { wifi.createWifiLock(mode, "DeskDeck:transfer").apply { setReferenceCounted(false) } }.getOrNull() ?: return
+        // HIGH_PERF turns Wi-Fi power saving off (it stopped working on Android 14, where it's ignored);
+        // LOW_LATENCY (Android 10+) does the same while DeskDeck is on screen.
+        val modes = buildList {
+            add(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+            if (Build.VERSION.SDK_INT >= 29) add(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+        }
+        val locks = modes.mapNotNull { m -> runCatching { wifi.createWifiLock(m, "DeskDeck:transfer$m").apply { setReferenceCounted(false) } }.getOrNull() }
+        if (locks.isEmpty()) return
         val cpu = getSystemService(android.os.PowerManager::class.java)?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "DeskDeck:transfer")?.apply { setReferenceCounted(false) }
         appScope.launch {
-            connection.transfers.map { l -> l.any { it.state == com.deskdeck.app.net.TransferState.RUNNING } }.distinctUntilChanged().collect { busy ->
+            connection.transfers.map { l -> l.any { it.active } }.distinctUntilChanged().collect { busy ->
                 runCatching {
-                    if (busy) { lock.acquire(); cpu?.acquire(60 * 60 * 1000L) } else { if (lock.isHeld) lock.release(); if (cpu?.isHeld == true) cpu.release() }
+                    if (busy) { locks.forEach { runCatching { it.acquire() } }; cpu?.acquire(60 * 60 * 1000L) }
+                    else { locks.forEach { if (it.isHeld) it.release() }; if (cpu?.isHeld == true) cpu.release() }
                 }
             }
         }

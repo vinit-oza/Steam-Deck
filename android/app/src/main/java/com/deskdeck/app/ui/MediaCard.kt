@@ -44,12 +44,12 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,7 +57,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -154,7 +158,18 @@ fun MediaCard(
                         }
                     }
                     Spacer(Modifier.width(16.dp))
-                    PlayButton(media?.playing == true, enabled = connected, size = if (compact) 54.dp else 76.dp) { onMedia("play_pause") }
+                    // Flip the icon straight away; the PC's next report confirms it (or puts it back within 2 s).
+                    var optimistic by remember { mutableStateOf<Pair<Boolean, Long>?>(null) }
+                    LaunchedEffect(media?.playing, optimistic) {
+                        val o = optimistic ?: return@LaunchedEffect
+                        if (media?.playing == o.first) { optimistic = null; return@LaunchedEffect }
+                        delay((2000 - (System.currentTimeMillis() - o.second)).coerceAtLeast(0)); optimistic = null
+                    }
+                    val playing = optimistic?.first ?: (media?.playing == true)
+                    PlayButton(playing, enabled = connected, size = if (compact) 54.dp else 76.dp) {
+                        optimistic = !playing to System.currentTimeMillis()
+                        onMedia("play_pause")
+                    }
                 }
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -194,21 +209,47 @@ private fun RoundIcon(icon: ImageVector, label: String, enabled: Boolean, tag: S
     }
 }
 
-/** Track progress. Moves smoothly between PC updates; drag to jump when the player allows it. */
+/**
+ * Track progress. Moves smoothly between PC updates and only corrects itself when the PC's position is
+ * clearly different (small differences in timing don't make it jump back and forth). Drag to jump when the
+ * player allows it; the bar stays where you dropped it until the PC catches up.
+ */
 @Composable
 private fun Progress(media: NowPlaying?, modifier: Modifier, onSeek: (Double) -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(media?.playing, media?.receivedAtMs) {
-        while (media?.playing == true) { now = System.currentTimeMillis(); delay(500) }
+    var anchorPos by remember { mutableStateOf(0.0) }
+    var anchorAt by remember { mutableLongStateOf(0L) }
+    var anchorPlaying by remember { mutableStateOf(false) }
+    var track by remember { mutableStateOf<String?>(null) }
+    var seek by remember { mutableStateOf<Pair<Double, Long>?>(null) }
+    fun predicted(t: Long) = if (anchorPlaying) anchorPos + (t - anchorAt) / 1000.0 else anchorPos
+    LaunchedEffect(media) {
+        val m = media ?: return@LaunchedEffect
+        val t = System.currentTimeMillis()
+        val reported = m.positionAt(t)
+        val id = "${m.title}|${m.durationSec}"
+        seek?.let { (target, at) ->
+            if (kotlin.math.abs(reported - target) < 2.5 || t - at > 3000) seek = null else return@LaunchedEffect
+        }
+        if (id != track || m.playing != anchorPlaying || kotlin.math.abs(reported - predicted(t)) > 1.5) {
+            track = id; anchorPos = reported; anchorAt = t; anchorPlaying = m.playing
+        }
+    }
+    LaunchedEffect(media?.playing) {
+        while (media?.playing == true) { now = System.currentTimeMillis(); delay(100) }
         now = System.currentTimeMillis()
     }
     var dragging by remember { mutableStateOf<Float?>(null) }
     val dur = media?.durationSec ?: 0.0
-    val frac = if (dur > 0) (media!!.positionAt(now) / dur).toFloat() else 0f
+    val pos = seek?.let { (target, at) -> if (media?.playing == true) target + (now - at) / 1000.0 else target } ?: predicted(now)
+    val frac = if (dur > 0) (pos / dur).toFloat().coerceIn(0f, 1f) else 0f
     ThinSlider(
         value = dragging ?: frac,
         onValueChange = { dragging = it },
-        onValueChangeFinished = { dragging?.let { onSeek(it * dur) }; dragging = null },
+        onValueChangeFinished = {
+            dragging?.let { val target = it * dur; seek = target to System.currentTimeMillis(); onSeek(target) }
+            dragging = null
+        },
         enabled = media?.canSeek == true,
         active = Color.White,
         modifier = modifier.testTag("media-progress"),
@@ -216,8 +257,8 @@ private fun Progress(media: NowPlaying?, modifier: Modifier, onSeek: (Double) ->
 }
 
 /**
- * PC volume and screen brightness. Sliders send at most a few updates per second while dragging,
- * then the final value; the shown value follows what the PC reports back.
+ * PC volume and screen brightness. Sliders follow the finger at once, send at most one update every
+ * 60 ms while dragging plus the final value, and only show the PC's value again once it agrees.
  */
 @Composable
 fun PcControlsCard(
@@ -264,29 +305,46 @@ private fun ControlRow(
     disabledText: String? = null,
     onChange: (Float) -> Unit,
 ) {
+    // What the user set. Shown while dragging and afterwards until the PC reports about the same value
+    // (or 2 s pass), so PC updates that were already on their way can't pull the thumb back.
     var local by remember { mutableStateOf<Float?>(null) }
-    var lastSent by remember { mutableLongStateOf(0L) }
-    // Once the PC reports a new value, stop showing our local drag value.
-    LaunchedEffect(value) { if (local != null) { delay(400); local = null } }
+    var dragging by remember { mutableStateOf(false) }
+    var releasedAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(value, local, dragging) {
+        val l = local ?: return@LaunchedEffect
+        if (dragging) return@LaunchedEffect
+        if (value != null && kotlin.math.abs(value - l) <= 0.015f) { local = null; return@LaunchedEffect }
+        delay((2000 - (System.currentTimeMillis() - releasedAt)).coerceAtLeast(0)); local = null
+    }
     val shown = local ?: value ?: 0f
+    val sendLatest by rememberUpdatedState(onChange)
+    val scope = rememberCoroutineScope()
+    var lastSent by remember { mutableLongStateOf(0L) }
+    var trailing by remember { mutableStateOf<Job?>(null) }
+    // At most one update every 60 ms while dragging, and the last value is always sent.
     fun send(v: Float, force: Boolean) {
         val t = System.currentTimeMillis()
-        if (force || t - lastSent > 150) { lastSent = t; onChange(v.coerceIn(0f, 1f)) }
+        trailing?.cancel()
+        if (force || t - lastSent >= 60) { lastSent = t; sendLatest(v.coerceIn(0f, 1f)) }
+        else trailing = scope.launch { delay(60 - (t - lastSent)); lastSent = System.currentTimeMillis(); sendLatest(v.coerceIn(0f, 1f)) }
     }
+    fun step(v: Float) { local = v; releasedAt = System.currentTimeMillis(); send(v, true) }
     Row(Modifier.fillMaxWidth().testTag("$tag-row"), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).clip(CircleShape).then(if (onIcon != null && enabled) Modifier.clickable(onClick = onIcon) else Modifier), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = Palette.text.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(22.dp))
         }
-        SmallButton(false, enabled, "$tag-down") { val v = (shown - steps).coerceAtLeast(0f); local = v; send(v, true) }
+        SmallButton(false, enabled, "$tag-down") { step((shown - steps).coerceAtLeast(0f)) }
         if (!enabled && disabledText != null) {
             Text(disabledText, color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
             ThinSlider(
-                value = shown, onValueChange = { local = it; send(it, false) }, onValueChangeFinished = { local?.let { send(it, true) } },
+                value = shown,
+                onValueChange = { dragging = true; local = it; send(it, false) },
+                onValueChangeFinished = { dragging = false; releasedAt = System.currentTimeMillis(); local?.let { send(it, true) } },
                 enabled = enabled, active = Palette.yellow, modifier = Modifier.weight(1f).padding(horizontal = 8.dp).testTag("$tag-slider"),
             )
         }
-        SmallButton(true, enabled, "$tag-up") { val v = (shown + steps).coerceAtMost(1f); local = v; send(v, true) }
+        SmallButton(true, enabled, "$tag-up") { step((shown + steps).coerceAtMost(1f)) }
         Text(if (enabled) label(shown) else "—", color = Palette.textDim, fontSize = 13.sp, modifier = Modifier.width(42.dp).padding(start = 4.dp))
     }
 }
@@ -302,7 +360,10 @@ private fun SmallButton(plus: Boolean, enabled: Boolean, tag: String, onClick: (
     }
 }
 
-/** A slim slider (4 dp track, round thumb) that suits the glass cards better than the stock one. */
+/**
+ * A slim slider (4 dp track, round thumb) that suits the glass cards better than the stock one.
+ * The thumb jumps to the finger as soon as it touches and follows it from there.
+ */
 @Composable
 fun ThinSlider(
     value: Float,
@@ -312,23 +373,28 @@ fun ThinSlider(
     active: Color,
     modifier: Modifier = Modifier,
 ) {
-    var width by remember { mutableStateOf(1f) }
+    val change by rememberUpdatedState(onValueChange)
+    val finished by rememberUpdatedState(onValueChangeFinished)
     val v = value.coerceIn(0f, 1f)
     Box(
         modifier.height(32.dp)
-            .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
             .then(
-                if (!enabled) Modifier else Modifier
-                    .pointerInput(Unit) {
-                        detectTapGestures { o -> onValueChange((o.x / width).coerceIn(0f, 1f)); onValueChangeFinished() }
+                if (!enabled) Modifier else Modifier.pointerInput(Unit) {
+                    val r = 8.dp.toPx()
+                    fun at(x: Float) = ((x - r) / (size.width - 2 * r).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        change(at(down.position.x))
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!c.pressed) break
+                            if (c.positionChange() != Offset.Zero) { c.consume(); change(at(c.position.x)) }
+                        }
+                        finished()
                     }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { o -> onValueChange((o.x / width).coerceIn(0f, 1f)) },
-                            onDragEnd = onValueChangeFinished,
-                            onDragCancel = onValueChangeFinished,
-                        ) { change, _ -> change.consume(); onValueChange((change.position.x / width).coerceIn(0f, 1f)) }
-                    },
+                },
             ),
         contentAlignment = Alignment.CenterStart,
     ) {

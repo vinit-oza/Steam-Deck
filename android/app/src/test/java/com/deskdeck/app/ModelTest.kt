@@ -129,4 +129,32 @@ class ModelTest {
         val okm = DdCrypto.hkdf(hex("0b".repeat(22)), hex("000102030405060708090a0b0c"), hex("f0f1f2f3f4f5f6f7f8f9"), 42)
         assertEquals("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865", okm.joinToString("") { "%02x".format(it) })
     }
+
+    @Test fun pcStatsReadRamDetailsAndTopApps() {
+        val o = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"ram":{"used":8589934592,"total":17179869184,"available":8589934592,"cached":3221225472,"committed":10737418240,
+               "commitLimit":21474836480,"processes":211,"type":"DDR4","speed":3200,"sticks":2,"slots":4},
+               "topApps":[{"name":"chrome","bytes":2147483648},{"name":"Code","bytes":1073741824},{"bytes":5}]}""",
+        ).jsonObject
+        val s = com.deskdeck.app.net.PcStats.parse(o)
+        assertEquals(8L shl 30, s.ramUsed)
+        assertEquals(16L shl 30, s.ramTotal)
+        assertEquals(com.deskdeck.app.net.PcStats.Ram(8L shl 30, 3L shl 30, 10L shl 30, 20L shl 30, 211, "DDR4", 3200, 2, 4), s.ram)
+        assertEquals(listOf("chrome", "Code"), s.topApps.map { it.name })
+        // An older PC app sends only used/total: the rest stays empty instead of failing.
+        val old = com.deskdeck.app.net.PcStats.parse(kotlinx.serialization.json.Json.parseToJsonElement("""{"ram":{"used":1,"total":2}}""").jsonObject)
+        assertEquals(com.deskdeck.app.net.PcStats.Ram(), old.ram)
+        assertTrue(old.topApps.isEmpty())
+    }
+
+    @Test fun transferSpeedMeterShowsRecentSpeed() {
+        val m = com.deskdeck.app.net.RateMeter()
+        m.add(1_000_000)
+        Thread.sleep(120)
+        m.add(1_000_000)
+        assertTrue(m.current > 0)
+        assertTrue(m.average > 0)
+        Thread.sleep(1600)
+        assertEquals(0.0, m.current, 0.0) // nothing for 1.5 s: shows as stalled, not the old speed
+    }
 }

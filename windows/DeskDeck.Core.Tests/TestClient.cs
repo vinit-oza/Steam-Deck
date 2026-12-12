@@ -63,12 +63,15 @@ public sealed class TestClient : IDisposable
         catch (ProtocolException) { return Msg.Parse(first); }
     }
 
-    /// <summary>Opens the file-transfer connection. Returns the stream and the first message (xfer_ready or an error).</summary>
-    public async Task<(XferStream? io, JsonObject first)> XferAsync(string deviceId, byte[] psk, string dir, string? offer = null)
+    /// <summary>Opens a file-transfer connection. Returns the lane and the first message (xfer_ready, lane_ready or an error).</summary>
+    public async Task<(XferLane? io, JsonObject first)> XferAsync(string deviceId, byte[] psk, string dir, string? offer = null, int lanes = 1, string? xfer = null, int lane = 0, int xv = 2)
     {
         using var eph = DdCrypto.NewEphemeral();
         var helloObj = new JsonObject { ["t"] = "xfer_hello", ["v"] = 1, ["deviceId"] = deviceId, ["dir"] = dir, ["epk"] = Convert.ToBase64String(DdCrypto.PublicSpki(eph)), ["n"] = Convert.ToBase64String(DdCrypto.Random(16)) };
+        if (xv > 0) helloObj["xv"] = xv;
         if (offer != null) helloObj["offer"] = offer;
+        if (dir != "lane") helloObj["lanes"] = lanes;
+        if (xfer != null) { helloObj["xfer"] = xfer; helloObj["lane"] = lane; }
         var hello = Msg.Bytes(helloObj);
         await Framing.WriteAsync(_s, hello, Ct);
         var replyBytes = await Framing.ReadAsync(_s, Ct);
@@ -80,11 +83,12 @@ public sealed class TestClient : IDisposable
         var z = DdCrypto.Agree(eph, Msg.B64(reply, "epk"));
         var keys = DdCrypto.Hkdf(z, psk, DdCrypto.Concat(DdCrypto.Utf8("deskdeck-xfer-v1"), th), 64);
         var chan = new SecureChannel(keys[..32], keys[32..64], SecureChannel.DirClientToServer, SecureChannel.DirServerToClient);
-        var io = new XferStream(_s, chan);
+        var io = new XferLane(_s, chan);
         try
         {
             await io.ReadAsync(Ct);
-            return (io, io.LastJson());
+            var first = io.LastJson();
+            return (Msg.OptStr(first, "t") == "error" ? null : io, first);
         }
         catch (ProtocolException)
         {

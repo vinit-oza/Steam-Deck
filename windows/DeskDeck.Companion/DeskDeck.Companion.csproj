@@ -12,7 +12,7 @@
     <RootNamespace>DeskDeck.Companion</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <Product>DeskDeck Companion</Product>
     <!-- UI is built in code, not the designer -->
     <!-- Lower memory: workstation GC without the background GC thread -->

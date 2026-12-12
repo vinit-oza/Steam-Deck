@@ -237,16 +237,18 @@ class ConnectionManager(
         val pc = store.load() ?: return "Not paired."
         val id = java.util.UUID.randomUUID().toString().take(12)
         val total = files.sumOf { it.size }
-        update(Transfer(id, false, files.first().name, 0, files.size, 0, total, 0.0, TransferState.RUNNING, "Starting…"))
+        val waiting = _transfers.value.any { it.active }
+        update(Transfer(id, false, files.first().name, 0, files.size, 0, total, 0.0, TransferState.RUNNING, if (waiting) "Waiting for the other transfer…" else "Starting…"))
         scope.launch(Dispatchers.IO) {
             transferLock.withLock {
+                if (id in cancelledEarly) { finishEarly(id, false, files.first().name, files.size, total); return@withLock }
                 try {
-                    FileTransfer.open(s.host, pc.port, pc.deviceId, pc.psk, "up").use { x -> FileTransfer.upload(x, files, ::update, id) }
+                    FileTransfer.upload(s.host, pc.port, pc.deviceId, pc.psk, files, id, ::update, onSession = { onSession(id, it) })
                 } catch (e: Exception) {
                     val last = _transfers.value.firstOrNull { it.id == id }
                     update((last ?: Transfer(id, false, files.first().name, 0, files.size, 0, total, 0.0, TransferState.FAILED))
-                        .copy(state = TransferState.FAILED, detail = failure(e)))
-                }
+                        .copy(state = TransferState.FAILED, detail = failure(e), bytesPerSec = 0.0))
+                } finally { sessions.remove(id) }
             }
         }
         return null
@@ -268,13 +270,41 @@ class ConnectionManager(
         }
         update(Transfer(id, true, first, 0, files.size, 0, total, 0.0, TransferState.RUNNING, "Starting…"))
         transferLock.withLock {
+            if (id in cancelledEarly) { s.declineOffer(id, "Cancelled on the phone."); finishEarly(id, true, first, files.size, total); return@withLock }
             try {
-                FileTransfer.open(s.host, pc!!.port, pc.deviceId, pc.psk, "down", id).use { x -> FileTransfer.download(x, sink!!, ::update, id) }
+                FileTransfer.download(s.host, pc!!.port, pc.deviceId, pc.psk, id, total, sink!!, id, ::update, onSession = { onSession(id, it) })
             } catch (e: Exception) {
                 val last = _transfers.value.firstOrNull { it.id == id }
-                update((last ?: Transfer(id, true, first, 0, files.size, 0, total, 0.0, TransferState.FAILED)).copy(state = TransferState.FAILED, detail = failure(e)))
-            }
+                update((last ?: Transfer(id, true, first, 0, files.size, 0, total, 0.0, TransferState.FAILED)).copy(state = TransferState.FAILED, detail = failure(e), bytesPerSec = 0.0))
+            } finally { sessions.remove(id) }
         }
+    }
+
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, TransferSession>()
+    private val cancelledEarly = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    private fun onSession(id: String, t: TransferSession) {
+        sessions[id] = t
+        if (id in cancelledEarly) t.cancel()
+    }
+
+    private fun finishEarly(id: String, incoming: Boolean, name: String, count: Int, total: Long) {
+        cancelledEarly.remove(id)
+        update(Transfer(id, incoming, name, 0, count, 0, total, 0.0, TransferState.CANCELLED, "Cancelled on the phone"))
+    }
+
+    /** Pauses a running transfer (both sides stop until resumed). */
+    fun pauseTransfer(id: String): Boolean = sessions[id]?.pause() ?: false
+
+    fun resumeTransfer(id: String): Boolean = sessions[id]?.resume() ?: false
+
+    /** Stops a transfer. Files it already finished stay; the one in progress is removed. */
+    fun cancelTransfer(id: String): Boolean {
+        sessions[id]?.let { return it.cancel() }
+        val t = _transfers.value.firstOrNull { it.id == id } ?: return false
+        if (!t.active) return false
+        cancelledEarly += id
+        return true
     }
 
     private fun failure(e: Exception) = when (e) {
@@ -291,7 +321,7 @@ class ConnectionManager(
 
     /** Removes finished transfers from the list. */
     @Synchronized
-    fun clearFinishedTransfers() { _transfers.value = _transfers.value.filter { it.state == TransferState.RUNNING } }
+    fun clearFinishedTransfers() { _transfers.value = _transfers.value.filter { it.active } }
 
     /** Remembers (or clears) the PC's Bluetooth address and reconnects. */
     fun setBluetooth(address: String?, name: String?) {

@@ -90,23 +90,28 @@ class SecureChannel(sendKey: ByteArray, recvKey: ByteArray, private val sendDir:
         return hdr + c.doFinal(plain)
     }
 
-    /** Seals plain[off, off+len) into [out] without extra copies. Returns the record length (len + 24). */
+    private var encCipher: Cipher? = null
+    private var decCipher: Cipher? = null
+
+    /** Seals plain[off, off+len) into out[outOff…] without extra copies. Returns the record length (len + 24). */
     @Synchronized
-    fun sealInto(plain: ByteArray, off: Int, len: Int, out: ByteArray): Int {
+    fun sealInto(plain: ByteArray, off: Int, len: Int, out: ByteArray, outOff: Int = 0): Int {
         val ctr = sendCtr++
-        ByteBuffer.wrap(out, 0, 8).putLong(ctr)
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        ByteBuffer.wrap(out, outOff, 8).putLong(ctr)
+        // One cipher per channel, re-initialised with a fresh nonce for every record.
+        val c = encCipher ?: Cipher.getInstance("AES/GCM/NoPadding").also { encCipher = it }
         c.init(Cipher.ENCRYPT_MODE, sendKey, GCMParameterSpec(128, nonce(sendDir, ctr)))
-        c.updateAAD(out, 0, 8)
-        return 8 + c.doFinal(plain, off, len, out, 8)
+        c.updateAAD(out, outOff, 8)
+        return 8 + c.doFinal(plain, off, len, out, outOff + 8)
     }
 
     /** Opens record[0, len) into [out]. Returns the plaintext length. Same ordering rules as [open]. */
+    @Synchronized
     fun openInto(record: ByteArray, len: Int, out: ByteArray): Int {
         if (len < 24) throw ProtocolError("bad_record", "Record too short")
         val ctr = ByteBuffer.wrap(record, 0, 8).long
         if (ctr != recvCtr) throw ProtocolError("replay", "Out-of-order record")
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        val c = decCipher ?: Cipher.getInstance("AES/GCM/NoPadding").also { decCipher = it }
         c.init(Cipher.DECRYPT_MODE, recvKey, GCMParameterSpec(128, nonce(recvDir, ctr)))
         c.updateAAD(record, 0, 8)
         val n = try { c.doFinal(record, 8, len - 8, out, 0) } catch (e: Exception) { throw ProtocolError("bad_record", "Record failed authentication") }

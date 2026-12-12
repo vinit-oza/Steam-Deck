@@ -4,6 +4,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,20 +22,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,8 +56,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.deskdeck.app.net.PcStats
 import java.util.Locale
 
@@ -55,11 +67,15 @@ import java.util.Locale
 @Composable
 fun StatsPage(stats: PcStats?, connected: Boolean, pcName: String?, modifier: Modifier = Modifier) {
     val cpuHist = remember { mutableStateListOf<Float>() }
+    val ramHist = remember { mutableStateListOf<Float>() }
     val gpuHist = remember { mutableStateListOf<Float>() }
+    var showRam by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(stats) {
         stats?.cpuLoad?.let { cpuHist += it; if (cpuHist.size > 40) cpuHist.removeAt(0) }
+        stats?.ramPercent()?.let { ramHist += it; if (ramHist.size > 40) ramHist.removeAt(0) }
         stats?.gpus?.firstOrNull()?.load?.let { gpuHist += it; if (gpuHist.size > 40) gpuHist.removeAt(0) }
     }
+    if (showRam && stats != null) RamDetails(stats, onClose = { showRam = false })
     if (stats == null) {
         Box(modifier.testTag("stats-page"), contentAlignment = Alignment.Center) {
             Column(
@@ -82,13 +98,19 @@ fun StatsPage(stats: PcStats?, connected: Boolean, pcName: String?, modifier: Mo
         GaugeCard(
             "CPU", stats.cpuLoad, Palette.yellow, m.testTag("stats-cpu"),
             title = stats.cpuName?.let(::shortCpu) ?: "Processor",
-            line = listOfNotNull(stats.cpuMhz?.let { String.format(Locale.US, "%.2f GHz", it / 1000f) }, stats.cpuThreads?.let { "$it threads" }).joinToString(" · "),
+            line = listOfNotNull(stats.cpuMhz?.let { String.format(Locale.US, "%.2f GHz", it / 1000f) }, stats.cpuThreads?.let { "$it threads" }, stats.uptimeSec?.let { "up ${uptime(it)}" }).joinToString(" · "),
             history = cpuHist,
         )
     }
     val ram: @Composable (Modifier) -> Unit = { m ->
-        val pct = if (stats.ramUsed != null && stats.ramTotal != null && stats.ramTotal > 0) 100f * stats.ramUsed / stats.ramTotal else null
-        GaugeCard("Memory", pct, Palette.green, m.testTag("stats-ram"), title = "RAM", line = if (pct != null) "${gb(stats.ramUsed!!)} of ${gb(stats.ramTotal!!)}" else "")
+        val pct = stats.ramPercent()
+        GaugeCard(
+            "RAM", pct, Palette.green, m.testTag("stats-ram"),
+            title = if (pct != null) "${gb(stats.ramUsed!!)} used" else "Not reported",
+            line = if (pct != null) listOfNotNull("of ${gb(stats.ramTotal!!)}", stats.ram.available?.let { "${gb(it)} free" }).joinToString("\n") else "",
+            history = ramHist,
+            onClick = { showRam = true },
+        )
     }
     val gfx: @Composable (Modifier) -> Unit = { m ->
         GaugeCard(
@@ -100,11 +122,11 @@ fun StatsPage(stats: PcStats?, connected: Boolean, pcName: String?, modifier: Mo
     }
     val net: @Composable (Modifier) -> Unit = { m ->
         InfoCard(Icons.Rounded.ArrowDownward, "Network", m) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.ArrowDownward, null, tint = Palette.green, modifier = Modifier.size(16.dp))
-                Text(rate(stats.netDown), color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, end = 14.dp))
-                Icon(Icons.Rounded.ArrowUpward, null, tint = Palette.yellow, modifier = Modifier.size(16.dp))
-                Text(rate(stats.netUp), color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+            listOf(Triple(Icons.Rounded.ArrowDownward, Palette.green, stats.netDown), Triple(Icons.Rounded.ArrowUpward, Palette.yellow, stats.netUp)).forEach { (icon, tint, v) ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 1.dp)) {
+                    Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp))
+                    Text(rate(v), color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+                }
             }
         }
     }
@@ -120,9 +142,11 @@ fun StatsPage(stats: PcStats?, connected: Boolean, pcName: String?, modifier: Mo
             }
         }
     }
-    val up: @Composable (Modifier) -> Unit = { m ->
-        InfoCard(Icons.Rounded.Timer, "Up time", m) {
-            Text(uptime(stats.uptimeSec), color = Palette.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    val apps: @Composable (Modifier) -> Unit = { m ->
+        InfoCard(Icons.Rounded.Memory, "Top RAM apps", m.testTag("stats-top-apps").clickable { showRam = true }) {
+            if (stats.topApps.isEmpty()) Text("Not reported", color = Palette.textDim, fontSize = 14.sp)
+            // As many rows as the card has room for, never a half-cut one.
+            FitRows { stats.topApps.take(8).forEach { a -> AppRow(a, stats.ramTotal, compact = true) } }
         }
     }
     BoxWithConstraints(modifier.testTag("stats-page")) {
@@ -133,27 +157,30 @@ fun StatsPage(stats: PcStats?, connected: Boolean, pcName: String?, modifier: Mo
                     cpu(Modifier.weight(1f).fillMaxHeight()); ram(Modifier.weight(1f).fillMaxHeight()); gfx(Modifier.weight(1f).fillMaxHeight())
                 }
                 Row(Modifier.weight(0.4f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    net(Modifier.weight(1f).fillMaxHeight()); disks(Modifier.weight(1.3f).fillMaxHeight()); up(Modifier.weight(0.7f).fillMaxHeight())
+                    net(Modifier.weight(0.8f).fillMaxHeight()); disks(Modifier.weight(1.1f).fillMaxHeight()); apps(Modifier.weight(1.1f).fillMaxHeight())
                 }
             }
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) { cpu(Modifier.weight(1f).fillMaxHeight()); ram(Modifier.weight(1f).fillMaxHeight()) }
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) { gfx(Modifier.weight(1f).fillMaxHeight()); net(Modifier.weight(1f).fillMaxHeight()) }
-                disks(Modifier.weight(0.55f).fillMaxWidth())
+                Row(Modifier.weight(0.7f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) { disks(Modifier.weight(1f).fillMaxHeight()); apps(Modifier.weight(1f).fillMaxHeight()) }
             }
         }
     }
 }
 
 @Composable
-private fun GaugeCard(label: String, percent: Float?, color: Color, modifier: Modifier, title: String, line: String, history: List<Float> = emptyList()) {
+private fun GaugeCard(label: String, percent: Float?, color: Color, modifier: Modifier, title: String, line: String, history: List<Float> = emptyList(), onClick: (() -> Unit)? = null) {
     val shape = RoundedCornerShape(22.dp)
     val p by animateFloatAsState((percent ?: 0f) / 100f, tween(600), label = "gauge")
-    Column(modifier.glass(Palette.glass, shape, LocalGlassQuality.current).padding(14.dp)) {
-        Text(label.uppercase(), color = Palette.textDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true), contentAlignment = Alignment.Center) {
+    Column(modifier.glass(Palette.glass, shape, LocalGlassQuality.current).clip(shape).let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label.uppercase(), color = Palette.textDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+            if (onClick != null) Icon(Icons.Rounded.ChevronRight, "Details", tint = Palette.textDim, modifier = Modifier.size(16.dp))
+        }
+        val gauge: @Composable (Modifier) -> Unit = { gm ->
+            Box(gm, contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize().padding(4.dp)) {
                     val w = size.minDimension * 0.10f
                     val inset = w / 2
@@ -163,12 +190,41 @@ private fun GaugeCard(label: String, percent: Float?, color: Color, modifier: Mo
                 }
                 Text(percent?.let { "${it.toInt()}%" } ?: "—", color = Palette.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             }
-            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+        }
+        val text: @Composable (Modifier) -> Unit = { tm ->
+            Column(tm) {
                 Text(title, color = Palette.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (line.isNotEmpty()) Text(line, color = Palette.textDim, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 2.dp))
+                if (line.isNotEmpty()) Text(line, color = Palette.textDim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 if (history.size > 1) Spark(history, color, Modifier.fillMaxWidth().height(28.dp).padding(top = 8.dp))
             }
         }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)) {
+            if (maxHeight > maxWidth * 0.9f) {
+                // Tall card (phone upright): gauge on top, words underneath.
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    gauge(Modifier.weight(1f, fill = false).aspectRatio(1f, matchHeightConstraintsFirst = true))
+                    text(Modifier.fillMaxWidth().padding(top = 6.dp))
+                }
+            } else {
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    gauge(Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
+                    text(Modifier.weight(1f).padding(start = 10.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Stacks its children top to bottom, leaving out any that would not fit whole. */
+@Composable
+private fun FitRows(content: @Composable () -> Unit) {
+    Layout(content) { measurables, c ->
+        val placeables = measurables.map { it.measure(c.copy(minHeight = 0)) }
+        var used = 0
+        val shown = ArrayList<androidx.compose.ui.layout.Placeable>()
+        for (pl in placeables) { if (used + pl.height > c.maxHeight) break; used += pl.height; shown += pl }
+        val width = if (c.hasBoundedWidth) c.maxWidth else shown.maxOfOrNull { it.width } ?: 0
+        layout(width, used) { var y = 0; shown.forEach { it.placeRelative(0, y); y += it.height } }
     }
 }
 
@@ -212,6 +268,67 @@ private fun rate(bps: Long?): String = when {
     bps >= 1_000 -> "${bps / 1000} KB/s"
     else -> "$bps B/s"
 }
+
+@Composable
+private fun AppRow(a: PcStats.App, total: Long?, compact: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = if (compact) 1.dp else 4.dp)) {
+        Text(a.name, color = Palette.text, fontSize = if (compact) 13.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (!compact && total != null && total > 0) Bar(a.bytes.toFloat() / total, Palette.green, Modifier.width(90.dp).padding(horizontal = 10.dp))
+        Text(gb(a.bytes), color = Palette.textDim, fontSize = if (compact) 12.sp else 14.sp, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+/** Everything about the PC's memory, with the apps using the most of it. */
+@Composable
+internal fun RamDetails(stats: PcStats, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        val shape = RoundedCornerShape(24.dp)
+        Column(
+            Modifier.widthIn(max = 560.dp).fillMaxWidth().background(Color(0xFF0E0E0E), shape).border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+                .padding(20.dp).verticalScroll(rememberScrollState()).testTag("ram-details"),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Memory, null, tint = Palette.green, modifier = Modifier.size(24.dp))
+                Text("RAM", color = Palette.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp).weight(1f))
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close", tint = Palette.textDim) }
+            }
+            val pct = stats.ramPercent()
+            if (pct != null) {
+                Text("${gb(stats.ramUsed!!)} used of ${gb(stats.ramTotal!!)} (${pct.toInt()}%)", color = Palette.text, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp))
+                Bar(pct / 100f, if (pct > 90) Palette.yellow else Palette.green, Modifier.fillMaxWidth().padding(vertical = 10.dp))
+            }
+            val r = stats.ram
+            listOfNotNull(
+                stats.ramUsed?.let { "In use" to gb(it) },
+                r.available?.let { "Available" to gb(it) },
+                r.cached?.let { "Cached" to gb(it) },
+                r.committed?.let { c -> "Committed" to (gb(c) + (r.commitLimit?.let { " of ${gb(it)}" } ?: "")) },
+                r.processes?.let { "Processes" to "$it" },
+                ramHardware(r, long = true)?.let { "Hardware" to it },
+            ).forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Text(k, color = Palette.textDim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(v, color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            if (stats.topApps.isNotEmpty()) {
+                Text("APPS USING THE MOST RAM", color = Palette.textDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                stats.topApps.forEach { AppRow(it, stats.ramTotal, compact = false) }
+                Text("All of an app's processes are added up. Updates every few seconds.", color = Palette.textDim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+    }
+}
+
+private fun PcStats.ramPercent(): Float? =
+    if (ramUsed != null && ramTotal != null && ramTotal > 0) (100f * ramUsed / ramTotal).coerceIn(0f, 100f) else null
+
+/** "DDR4 · 3200 MT/s · 2 of 4 slots", or null when the PC didn't say. */
+private fun ramHardware(r: PcStats.Ram, long: Boolean = false): String? = listOfNotNull(
+    r.type,
+    r.speedMts?.let { "$it MT/s" },
+    r.sticks?.let { s -> if (r.slots != null) "$s of ${r.slots} slots" else if (long) "$s stick${if (s > 1) "s" else ""}" else null },
+).joinToString(" · ").ifEmpty { null }
 
 private fun uptime(sec: Long?): String {
     if (sec == null) return "—"

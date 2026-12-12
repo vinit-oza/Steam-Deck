@@ -21,6 +21,9 @@ internal sealed class SystemStats : IStatsSource, IDisposable
     private IntPtr _gpuEngine, _gpuMem, _cpuPerf;
     private long _idle, _kernel, _user;
     private long _rx, _tx, _netAt;
+    private JsonObject? _ramInfo;
+    private JsonArray _topApps = [];
+    private int _tick;
 
     private sealed record Adapter(string Name, long Luid, long Vram);
 
@@ -42,6 +45,7 @@ internal sealed class SystemStats : IStatsSource, IDisposable
             {
                 ["cpu"] = Cpu(),
                 ["ram"] = Ram(),
+                ["topApps"] = TopApps(),
                 ["gpus"] = Gpus(),
                 ["disks"] = Disks(),
                 ["net"] = Net(),
@@ -65,11 +69,81 @@ internal sealed class SystemStats : IStatsSource, IDisposable
         return o;
     }
 
-    private static JsonObject Ram()
+    private JsonObject Ram()
     {
         var m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         if (!GlobalMemoryStatusEx(ref m)) return new JsonObject();
-        return new JsonObject { ["used"] = (long)(m.ullTotalPhys - m.ullAvailPhys), ["total"] = (long)m.ullTotalPhys };
+        var o = new JsonObject
+        {
+            ["used"] = (long)(m.ullTotalPhys - m.ullAvailPhys), ["total"] = (long)m.ullTotalPhys, ["available"] = (long)m.ullAvailPhys,
+        };
+        // Same "Committed" and "Cached" numbers Task Manager shows.
+        var pi = new PERFORMANCE_INFORMATION { cb = (uint)Marshal.SizeOf<PERFORMANCE_INFORMATION>() };
+        if (K32GetPerformanceInfo(ref pi, pi.cb))
+        {
+            long page = (long)pi.PageSize;
+            o["committed"] = (long)pi.CommitTotal * page;
+            o["commitLimit"] = (long)pi.CommitLimit * page;
+            o["cached"] = (long)pi.SystemCache * page;
+            o["processes"] = (int)pi.ProcessCount;
+        }
+        _ramInfo ??= RamHardware();
+        foreach (var kv in _ramInfo) o[kv.Key] = kv.Value?.DeepClone();
+        return o;
+    }
+
+    /// <summary>Memory type, speed and slots from the firmware tables (read once).</summary>
+    private static JsonObject RamHardware()
+    {
+        var o = new JsonObject();
+        try
+        {
+            int sticks = 0; long speed = 0; int type = 0;
+            using (var q = new System.Management.ManagementObjectSearcher("SELECT ConfiguredClockSpeed, Speed, SMBIOSMemoryType FROM Win32_PhysicalMemory"))
+            foreach (var mo in q.Get())
+            {
+                using (mo)
+                {
+                    sticks++;
+                    var sp = Convert.ToInt64(mo["ConfiguredClockSpeed"] ?? mo["Speed"] ?? 0L);
+                    if (sp > speed) speed = sp;
+                    if (mo["SMBIOSMemoryType"] is { } t) type = Convert.ToInt32(t);
+                }
+            }
+            int slots = 0;
+            using (var q = new System.Management.ManagementObjectSearcher("SELECT MemoryDevices FROM Win32_PhysicalMemoryArray"))
+            foreach (var mo in q.Get()) using (mo) slots += Convert.ToInt32(mo["MemoryDevices"] ?? 0);
+            if (speed > 0) o["speed"] = speed;
+            var name = type switch { 20 => "DDR", 21 => "DDR2", 24 => "DDR3", 26 => "DDR4", 27 => "LPDDR", 28 => "LPDDR2", 29 => "LPDDR3", 30 => "LPDDR4", 34 => "DDR5", 35 => "LPDDR5", _ => null };
+            if (name != null) o["type"] = name;
+            if (sticks > 0) o["sticks"] = sticks;
+            if (slots >= sticks && slots > 0) o["slots"] = slots;
+        }
+        catch (Exception) { /* WMI unavailable: leave the hardware line out */ }
+        return o;
+    }
+
+    /// <summary>Apps using the most memory, with all of an app's processes added up (refreshed every few seconds).</summary>
+    private JsonArray TopApps()
+    {
+        if (_tick++ % 3 != 0) return (JsonArray)_topApps.DeepClone();
+        var byName = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in System.Diagnostics.Process.GetProcesses())
+        {
+            using (p)
+            {
+                try
+                {
+                    if (p.Id <= 4) continue; // Idle and System
+                    byName[p.ProcessName] = byName.GetValueOrDefault(p.ProcessName) + p.WorkingSet64;
+                }
+                catch (Exception) { }
+            }
+        }
+        _topApps = new JsonArray(byName.Where(kv => kv.Key is not ("Memory Compression" or "Registry" or "Secure System"))
+            .OrderByDescending(kv => kv.Value).Take(8)
+            .Select(kv => (JsonNode)new JsonObject { ["name"] = kv.Key, ["bytes"] = kv.Value }).ToArray());
+        return (JsonArray)_topApps.DeepClone();
     }
 
     private JsonArray Gpus()
@@ -213,6 +287,15 @@ internal sealed class SystemStats : IStatsSource, IDisposable
     [DllImport("pdh.dll")] private static extern int PdhGetFormattedCounterValue(IntPtr counter, uint format, IntPtr type, out PDH_FMT_COUNTERVALUE value);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool K32GetPerformanceInfo(ref PERFORMANCE_INFORMATION pi, uint cb);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PERFORMANCE_INFORMATION
+    {
+        public uint cb;
+        public nuint CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache, KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+        public uint HandleCount, ProcessCount, ThreadCount;
+    }
 
     /// <summary>Graphics adapters with their names, LUIDs (to match the counters) and dedicated memory.</summary>
     private static unsafe class Dxgi

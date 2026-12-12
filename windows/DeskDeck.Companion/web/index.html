@@ -79,7 +79,7 @@ header.page p{margin:4px 0 0;color:var(--muted)}
 .np .ctl .play svg{width:18px;height:18px}
 .bar{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .bar .track{flex:1;height:4px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
-.bar .fill{height:100%;background:var(--text);border-radius:4px;width:0}
+.bar .fill{height:100%;background:var(--text);border-radius:4px;width:0;transition:width .2s linear}
 .slider{display:grid;grid-template-columns:22px 1fr 44px;align-items:center;gap:12px;padding:10px 0}
 .slider span{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}
 input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:4px;background:linear-gradient(to right,var(--accent) var(--p,50%),rgba(255,255,255,.12) var(--p,50%));outline:none}
@@ -124,7 +124,7 @@ input[type=range]:disabled{opacity:.4}
 body.dragging .drop:not(.off){background:rgba(250,204,21,.09);border-color:var(--accent)}
 .xfer{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)} .xfer:first-of-type{border-top:0}
 .xfer .ic{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:rgba(255,255,255,.05);color:var(--accent);flex:none} .xfer .ic svg{width:17px;height:17px}
-.xfer.done .ic{color:var(--ok)} .xfer.failed .ic{color:var(--faint)}
+.xfer.done .ic{color:var(--ok)} .xfer.failed .ic,.xfer.cancelled .ic{color:var(--faint)} .xfer.cancelled .fill{background:var(--faint)}
 .xfer .grow{flex:1;min-width:0} .xfer b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .xfer .s{font-size:12px;color:var(--muted);margin:2px 0 6px} .xfer .bar .track{height:3px} .xfer .fill{height:100%;background:var(--accent);border-radius:3px}
 .xfer.done .fill{background:var(--ok)}
@@ -204,8 +204,23 @@ let S = window.DD_MOCK || null;          // latest state from the app
 let page = (S && S.page) || "home";
 let selPhone = null, selPage = 0, notice = null, editor = null;
 if (host) host.addEventListener("message", e => onMsg(e.data));
+// While a slider is held, re-rendering would replace it under the pointer, so updates wait for release.
+let holding = false, deferred = false;
+document.addEventListener("pointerdown", e => { if (e.target && e.target.matches && e.target.matches('input[type=range]')) holding = true; }, true);
+const release = () => { if (!holding) return; holding = false; if (deferred) { deferred = false; setTimeout(render, 0); } };
+document.addEventListener("pointerup", release, true);
+document.addEventListener("pointercancel", release, true);
+// What the user last set on a slider, shown until the PC reports (about) the same value.
+const local = {};
+function shownLevel(key, pcValue){
+  const l = local[key];
+  if (!l) return pcValue;
+  if (pcValue != null && Math.abs(pcValue - l.v) <= 1) { delete local[key]; return pcValue; }
+  if (Date.now() - l.t > 2500) { delete local[key]; return pcValue; }
+  return l.v;
+}
 function onMsg(m){
-  if (m.type === "state"){ S = m.state; if (m.page) page = m.page; render(); }
+  if (m.type === "state"){ S = m.state; if (m.page) page = m.page; if (holding) { deferred = true; return; } render(); }
   else if (m.type === "page"){ page = m.page; render(); }
   else if (m.type === "editResult"){ notice = {ok:m.ok, text: m.ok ? "Saved on the phone." : "The phone refused it: " + (m.error || "unknown reason")}; if (m.ok) closeModal(); else if (editor) { editor.err = m.error || "Refused"; renderModal(); } render(); }
 }
@@ -309,6 +324,7 @@ const bind = {};
 function statusPill(){ const s = S.status; return `<span class="pill"><span class="dot ${s.level}"></span>${esc(s.text)}</span>`; }
 function Home(){
   const live = S.live || {}, md = live.media, vol = live.volume, br = live.brightness;
+  const volNow = vol ? shownLevel("volume", Math.round(vol.level*100)) : 0, briNow = br ? shownLevel("brightness", br.level) : 0;
   const art = live.art ? `style="background-image:url(${live.art})"` : "";
   const np = md ? `
     <div class="card np">
@@ -333,9 +349,13 @@ function Home(){
       ${np}
       <div class="card">
         <h2>PC controls</h2>
-        <div class="slider">${icon(vol && vol.muted ? "mute" : "vol")}<input type="range" id="vol" min="0" max="100" value="${vol ? Math.round(vol.level*100) : 0}" ${vol ? "" : "disabled"}><span id="volv">${vol ? Math.round(vol.level*100) + "%" : "—"}</span></div>
-        <div class="slider">${icon("sun")}<input type="range" id="bri" min="0" max="100" value="${br ? br.level : 0}" ${br ? "" : "disabled"}><span id="briv">${br ? br.level + "%" : "—"}</span></div>
+        <div class="slider">${icon(vol && vol.muted ? "mute" : "vol")}<input type="range" id="vol" min="0" max="100" value="${vol ? volNow : 0}" ${vol ? "" : "disabled"}><span id="volv">${vol ? volNow + "%" : "—"}</span></div>
+        <div class="slider">${icon("sun")}<input type="range" id="bri" min="0" max="100" value="${br ? briNow : 0}" ${br ? "" : "disabled"}><span id="briv">${br ? briNow + "%" : "—"}</span></div>
         ${br ? "" : `<div class="hint">Brightness: no display here lets Windows change it. External monitors need DDC/CI turned on in their own menu.</div>`}
+      </div>
+      <div class="card" id="clipCard">
+        <div class="row" style="justify-content:space-between"><h2 style="margin:0">${icon("paste")} Clipboard sync</h2><button class="sw ${S.settings.clipboard?"on":""}" id="clipSw" role="switch" aria-checked="${S.settings.clipboard}" title="Clipboard sync"></button></div>
+        <div class="faint small" style="margin-top:8px">${clipLine()}</div>
       </div>
     </div>
     <div class="stack">
@@ -346,15 +366,34 @@ function Home(){
     </div>
   </div>`;
 }
+function clipLine(){
+  if (!S.settings.clipboard) return "Off on this PC. Copied text stays here.";
+  const phones = S.connections || [];
+  if (!phones.length) return "On. Connect your phone to share copied text.";
+  const on = phones.filter(p => p.clip).map(p => esc(p.name));
+  return on.length ? `On. Text you copy here appears on ${on.join(", ")}, and the other way round.`
+    : "On here, but off on the phone. Turn it on with the clipboard button on the phone.";
+}
 let npTimer = null;
 bind.home = () => {
-  document.querySelectorAll("[data-media]").forEach(b => b.onclick = () => send({cmd:"media", key:b.dataset.media}));
+  const cs = document.getElementById("clipSw");
+  if (cs) cs.onclick = () => { const on = !cs.classList.contains("on"); cs.classList.toggle("on", on); S.settings.clipboard = on; send({cmd:"setFlag", name:"clipboard", value:on}); };
+  document.querySelectorAll("[data-media]").forEach(b => b.onclick = () => {
+    send({cmd:"media", key:b.dataset.media});
+    // Flip play/pause straight away; the PC's next report confirms it.
+    const md = S.live && S.live.media;
+    if (b.dataset.media === "play_pause" && md) { md.playing = !md.playing; b.innerHTML = icon(md.playing ? "pause" : "play"); }
+  });
   const slide = (id, out, cmd, scale, suffix) => { const r = document.getElementById(id); if (!r) return; const upd = () => { r.style.setProperty("--p", r.value + "%"); document.getElementById(out).textContent = r.value + suffix; }; upd();
-    let t = 0; r.oninput = () => { upd(); const now = Date.now(); if (now - t > 120) { t = now; send({cmd, level: r.value * scale}); } }; r.onchange = () => send({cmd, level: r.value * scale}); };
+    // Send at most every 60 ms while dragging, and always the final value.
+    let t = 0, trail = null;
+    const push = () => { t = Date.now(); local[cmd] = {v: +r.value, t: t}; send({cmd, level: r.value * scale}); };
+    r.oninput = () => { upd(); local[cmd] = {v: +r.value, t: Date.now()}; clearTimeout(trail); if (Date.now() - t > 60) push(); else trail = setTimeout(push, 60); };
+    r.onchange = () => { clearTimeout(trail); push(); }; };
   slide("vol","volv","volume",0.01,"%"); slide("bri","briv","brightness",1,"%");
   clearInterval(npTimer);
   const md = S.live && S.live.media;
-  if (md && md.playing && md.duration > 0) { const t0 = Date.now(), p0 = md.position; npTimer = setInterval(() => { const p = Math.min(md.duration, p0 + (Date.now()-t0)/1000); const f = document.getElementById("npFill"), x = document.getElementById("npPos"); if (!f) return clearInterval(npTimer); f.style.width = (100*p/md.duration) + "%"; x.textContent = fmt(p); }, 500); }
+  if (md && md.playing && md.duration > 0) { const t0 = Date.now(), p0 = md.position; npTimer = setInterval(() => { const p = Math.min(md.duration, p0 + (Date.now()-t0)/1000); const f = document.getElementById("npFill"), x = document.getElementById("npPos"); if (!f) return clearInterval(npTimer); f.style.width = (100*p/md.duration) + "%"; x.textContent = fmt(p); }, 200); }
 };
 
 // ---------- shortcuts ----------
@@ -530,7 +569,9 @@ bind.apps = () => {
 
 // ---------- files ----------
 const size = b => { b = b || 0; const u = ["B","KB","MB","GB","TB"]; let i = 0; while (b >= 1024 && i < u.length-1) { b /= 1024; i++; } return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + " " + u[i]; };
-const speed = bps => bps > 0 ? (bps * 8 >= 1e9 ? (bps * 8 / 1e9).toFixed(2) + " Gbps" : (bps * 8 / 1e6).toFixed(0) + " Mbps") + " · " + size(bps) + "/s" : "";
+// "48.2 MB/s (386 Mbps)": megabytes per second, then network-style bits per second.
+const speed = bps => bps > 0 ? (bps / 1e6).toFixed(bps >= 100e6 ? 0 : 1) + " MB/s (" + (bps * 8 >= 1e9 ? (bps * 8 / 1e9).toFixed(2) + " Gbps" : (bps * 8 / 1e6).toFixed(0) + " Mbps") + ")" : "";
+const eta = t => { if (!(t.bps > 0) || t.total <= t.bytes) return ""; const s = Math.round((t.total - t.bytes) / t.bps); return s < 5 ? "almost done" : s < 60 ? s + "s left" : s < 3600 ? Math.floor(s/60) + "m " + (s%60) + "s left" : Math.floor(s/3600) + "h " + Math.floor(s%3600/60) + "m left"; };
 let dropPhone = null;
 function Files(){
   const phones = S.connections || [];
@@ -545,14 +586,19 @@ function Files(){
   return head("Send files", "Phone and PC swap files directly over your Wi-Fi, encrypted, with no cloud and no size limit.", picker) + zone + `
   <div class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Transfers</h2><button class="btn ghost" id="openIn">${icon("folder")}Received files</button></div>
     <div class="faint small" style="margin:6px 0 10px">Files from the phone are saved in ${esc(S.incomingDir || "Downloads\\DeskDeck")}.</div>
+    ${ph && ph.link ? `<div class="faint small" style="margin:-4px 0 10px">${icon("wifi")} This PC reaches ${esc(ph.name)} over ${esc(ph.link)}. Speed is limited by the slower of this link and the phone's Wi-Fi.</div>` : ""}
     ${tr.length ? tr.map(t => {
       const pct = t.total ? Math.min(100, Math.round(100 * t.bytes / t.total)) : (t.state === "done" ? 100 : 0);
       const what = t.count > 1 ? `${esc(t.name)} <span class="faint">(${Math.min(t.index+1, t.count)} of ${t.count})</span>` : esc(t.name || "Files");
-      const line = t.state === "running" ? (t.detail ? esc(t.detail) : `${size(t.bytes)} of ${size(t.total)} · ${speed(t.bps)}`)
-        : t.state === "done" ? `${esc(t.detail || "Done")} · ${size(t.total)}${t.bps ? " · avg " + speed(t.bps).split(" · ")[0] : ""}` : `<span style="color:var(--bad)">${esc(t.detail || "Failed")}</span>`;
-      return `<div class="xfer ${t.state}"><div class="ic">${icon(t.incoming ? "down" : "up")}</div><div class="grow"><b>${what}</b>
+      const line = t.state === "running" ? (t.detail ? esc(t.detail) : [`${size(t.bytes)} of ${size(t.total)}`, speed(t.bps), eta(t)].filter(Boolean).join(" · "))
+        : t.state === "paused" ? `${esc(t.detail || "Paused")} · ${size(t.bytes)} of ${size(t.total)}`
+        : t.state === "done" ? [esc(t.detail || "Done"), size(t.total), t.bps ? "avg " + speed(t.bps) : "", t.lanes > 1 ? t.lanes + " connections" : ""].filter(Boolean).join(" · ")
+        : t.state === "cancelled" ? esc(t.detail || "Cancelled")
+        : `<span style="color:var(--bad)">${esc(t.detail || "Failed")}</span>`;
+      const ctl = t.active ? `${t.state === "paused" ? `<button class="btn icon ghost" data-xfer="resume" data-id="${esc(t.id)}" title="Resume">${icon("play")}</button>` : (t.detail ? "" : `<button class="btn icon ghost" data-xfer="pause" data-id="${esc(t.id)}" title="Pause">${icon("pause")}</button>`)}<button class="btn icon ghost" data-xfer="cancel" data-id="${esc(t.id)}" title="Stop">${icon("x")}</button>` : "";
+      return `<div class="xfer ${t.state}"><div class="ic">${icon(t.state === "paused" ? "pause" : t.state === "cancelled" ? "x" : t.incoming ? "down" : "up")}</div><div class="grow"><b>${what}</b>
         <div class="s">${t.incoming ? "From" : "To"} ${esc(t.device)} · ${line}</div><div class="bar"><div class="track"><div class="fill" style="width:${pct}%"></div></div></div></div>
-        ${t.incoming && t.path && t.state !== "failed" ? `<button class="btn ghost" data-show="${esc(t.path)}">Show</button>` : ""}</div>`; }).join("")
+        ${ctl}${t.incoming && t.path && t.state === "done" ? `<button class="btn ghost" data-show="${esc(t.path)}">Show</button>` : ""}</div>`; }).join("")
     : `<div class="empty">Nothing sent yet. On the phone, tap the files button next to Edit, then +.</div>`}
   </div>`;
 }
@@ -561,6 +607,7 @@ bind.files = () => {
   const c = document.getElementById("choose"); if (c) c.onclick = () => send({cmd:"chooseFiles", deviceId:dropPhone});
   document.getElementById("openIn").onclick = () => send({cmd:"openIncoming"});
   document.querySelectorAll("[data-show]").forEach(b => b.onclick = () => send({cmd:"showFile", path:b.dataset.show}));
+  document.querySelectorAll("[data-xfer]").forEach(b => b.onclick = () => { b.disabled = true; send({cmd:"xfer", op:b.dataset.xfer, id:b.dataset.id}); });
 };
 // Drag and drop anywhere in the window. WebView2 hands the dropped files' paths to the app with the message.
 let dragDepth = 0;

@@ -185,4 +185,15 @@ class DashboardTest {
         compose.onNodeWithTag("files-sheet").assertIsDisplayed()
         compose.onNodeWithText("Connect to your PC first.").assertIsDisplayed()
     }
+
+    @Test fun rotateButtonSwitchesBetweenLandscapeAndPortrait() {
+        compose.onNodeWithTag("rotate-button").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertTrue(app.display.settings.value.portrait)
+        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, compose.activity.requestedOrientation)
+        compose.onNodeWithTag("rotate-button").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertFalse(app.display.settings.value.portrait)
+        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, compose.activity.requestedOrientation)
+    }
 }

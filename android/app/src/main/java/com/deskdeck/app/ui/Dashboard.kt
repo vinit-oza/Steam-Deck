@@ -40,6 +40,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.StayCurrentLandscape
+import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -66,6 +68,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskdeck.app.actions.Outcome
@@ -180,9 +184,11 @@ fun DeskDeckRoot(
             val grid = layout.grid.forOrientation(landscape)
             Column(Modifier.fillMaxSize()) {
                 TopBar(
-                    status, editMode, showTime = !onHome || !landscape, onStatus = { showPc = true }, onEdit = { editMode = !editMode },
+                    status, editMode, showTime = !onHome, onStatus = { showPc = true }, onEdit = { editMode = !editMode },
                     clipboardOn = settings.clipboardSync, onClipboard = { showClipboard = true },
-                    transferring = transfers.any { it.state == com.deskdeck.app.net.TransferState.RUNNING }, onFiles = { showFiles = true },
+                    transferring = transfers.any { it.active }, onFiles = { showFiles = true },
+                    portrait = settings.portrait, onRotate = { display.update { it.copy(portrait = !it.portrait) } },
+                    compact = !landscape,
                 )
                 AnimatedVisibility(editMode && onTiles, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
                     EditTools(
@@ -295,8 +301,20 @@ fun DeskDeckRoot(
             onClose = { showClipboard = false },
         )
     }
-    if (showFiles) FilesSheet(transfers, if (pcAvailable) connection.fileTransferBlocker() else "Connect to your PC first.",
-        onSend = { connection.sendFiles(it) }, onClear = { connection.clearFinishedTransfers() }, onClose = { showFiles = false })
+    if (showFiles) {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val wifi = remember(pcAvailable) { runCatching { com.deskdeck.app.files.wifiLinkSummary(ctx) }.getOrNull() }
+        val controls = remember(connection) {
+            object : TransferControls {
+                override fun pause(id: String) = connection.pauseTransfer(id)
+                override fun resume(id: String) = connection.resumeTransfer(id)
+                override fun cancel(id: String) = connection.cancelTransfer(id)
+            }
+        }
+        FilesSheet(transfers, if (pcAvailable) connection.fileTransferBlocker() else "Connect to your PC first.",
+            onSend = { connection.sendFiles(it) }, onClear = { connection.clearFinishedTransfers() }, onClose = { showFiles = false },
+            controls = controls, wifi = wifi)
+    }
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
@@ -383,6 +401,7 @@ private fun RenameDialog(current: String, onSave: (String) -> Unit, onClose: () 
 private fun TopBar(
     status: PcStatus, editMode: Boolean, showTime: Boolean, onStatus: () -> Unit, onEdit: () -> Unit,
     clipboardOn: Boolean = false, onClipboard: () -> Unit = {}, transferring: Boolean = false, onFiles: () -> Unit = {},
+    portrait: Boolean = false, onRotate: () -> Unit = {}, compact: Boolean = false,
 ) {
     val quality = LocalGlassQuality.current
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -391,43 +410,59 @@ private fun TopBar(
             val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales.get(0)
             Text(
                 c.now.format(java.time.format.DateTimeFormatter.ofPattern(if (c.is24) "HH:mm" else "h:mm a", locale)),
-                color = Palette.text, fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp, end = 14.dp).testTag("mini-clock"),
+                color = Palette.text, fontSize = if (compact) 19.sp else 22.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 4.dp, end = if (compact) 10.dp else 14.dp).testTag("mini-clock"),
             )
         }
         val (dot, text) = statusLine(status)
+        // Upright next to the small clock there's no room for the PC's name: show the coloured dot alone
+        // (tap it for the PC panel). The name is back on Home, where the big clock replaces the small one.
+        val dotOnly = compact && showTime
         Row(
-            Modifier.weight(1f, fill = false).glass(dot, RoundedCornerShape(50), quality, 0.5f).clickable(onClick = onStatus)
-                .testTag("pc-status").padding(horizontal = 14.dp, vertical = 9.dp),
+            Modifier.weight(1f, fill = false).glass(dot, RoundedCornerShape(50), quality, 0.5f).clickable(onClickLabel = text, onClick = onStatus)
+                .let { if (dotOnly) it.semantics { contentDescription = text } else it }
+                .testTag("pc-status").padding(horizontal = if (dotOnly) 9.dp else 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatusDot(dot, busy = status is PcStatus.Connecting || status is PcStatus.Pairing, live = status is PcStatus.Connected)
-            AnimatedContent(text, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "status") {
+            if (!dotOnly) AnimatedContent(text, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "status") {
                 Text(it, color = Palette.text, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.weight(0.01f).width(8.dp))
-        PillButton(if (editMode) Icons.Rounded.Check else Icons.Rounded.Edit, if (editMode) "Done" else "Edit", onEdit, Modifier.testTag("edit-toggle"))
-        Spacer(Modifier.width(8.dp))
+        // Upright there's less room, so the buttons show icons only.
+        val gap = if (compact) 6.dp else 8.dp
+        PillButton(if (editMode) Icons.Rounded.Check else Icons.Rounded.Edit, if (editMode) "Done" else "Edit", onEdit, Modifier.testTag("edit-toggle"), showLabel = !compact)
+        Spacer(Modifier.width(gap))
         PillButton(
             Icons.Rounded.ContentPaste, "Clipboard", onClipboard, Modifier.testTag("clipboard-button"),
-            iconTint = if (clipboardOn) Palette.yellow else Palette.text, badge = if (clipboardOn) Palette.green else null,
+            iconTint = if (clipboardOn) Palette.yellow else Palette.text, badge = if (clipboardOn) Palette.green else null, showLabel = !compact,
         )
-        Spacer(Modifier.width(8.dp))
-        PillButton(Icons.Rounded.SwapVert, "Files", onFiles, Modifier.testTag("files-button"), iconTint = if (transferring) Palette.yellow else Palette.text, badge = if (transferring) Palette.yellow else null)
+        Spacer(Modifier.width(gap))
+        PillButton(Icons.Rounded.SwapVert, "Files", onFiles, Modifier.testTag("files-button"), iconTint = if (transferring) Palette.yellow else Palette.text, badge = if (transferring) Palette.yellow else null, showLabel = !compact)
+        Spacer(Modifier.width(gap))
+        PillButton(
+            if (portrait) Icons.Rounded.StayCurrentLandscape else Icons.Rounded.StayCurrentPortrait,
+            if (portrait) "Switch to landscape" else "Switch to portrait", onRotate, Modifier.testTag("rotate-button"), showLabel = false,
+        )
     }
 }
 
 @Composable
-fun PillButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, iconTint: Color = Palette.text, badge: Color? = null) {
+fun PillButton(
+    icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, iconTint: Color = Palette.text, badge: Color? = null,
+    showLabel: Boolean = true,
+) {
     Row(
-        modifier.glass(Palette.glass, RoundedCornerShape(50), LocalGlassQuality.current, 0.6f).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        modifier.glass(Palette.glass, RoundedCornerShape(50), LocalGlassQuality.current, 0.6f).clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = if (showLabel) 14.dp else 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = if (showLabel) null else label, tint = iconTint, modifier = Modifier.size(18.dp))
             if (badge != null) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp).size(7.dp).clip(CircleShape).background(badge))
         }
-        Text(label, color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
+        if (showLabel) Text(label, color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
     }
 }
 

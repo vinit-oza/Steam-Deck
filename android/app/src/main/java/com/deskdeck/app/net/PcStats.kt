@@ -14,12 +14,28 @@ data class PcStats(
     val cpuMhz: Int?,
     val ramUsed: Long?,
     val ramTotal: Long?,
+    val ram: Ram = Ram(),
+    val topApps: List<App> = emptyList(),
     val gpus: List<Gpu>,
     val disks: List<Disk>,
     val netDown: Long?,
     val netUp: Long?,
     val uptimeSec: Long?,
 ) {
+    /** Extra memory details. Anything the PC didn't report is null. */
+    data class Ram(
+        val available: Long? = null,
+        val cached: Long? = null,
+        val committed: Long? = null,
+        val commitLimit: Long? = null,
+        val processes: Int? = null,
+        val type: String? = null,
+        val speedMts: Int? = null,
+        val sticks: Int? = null,
+        val slots: Int? = null,
+    )
+    /** An app and the memory all of its processes use together. */
+    data class App(val name: String, val bytes: Long)
     data class Gpu(val name: String, val load: Float?, val memUsed: Long?, val memTotal: Long?)
     data class Disk(val name: String, val used: Long, val total: Long)
 
@@ -39,6 +55,22 @@ data class PcStats(
                 cpuMhz = cpu?.long("mhz")?.toInt(),
                 ramUsed = ram?.long("used"),
                 ramTotal = ram?.long("total"),
+                ram = Ram(
+                    available = ram?.long("available"),
+                    cached = ram?.long("cached"),
+                    committed = ram?.long("committed"),
+                    commitLimit = ram?.long("commitLimit"),
+                    processes = ram?.long("processes")?.toInt(),
+                    type = ram?.str("type")?.take(12),
+                    speedMts = ram?.long("speed")?.toInt()?.takeIf { it in 1..20000 },
+                    sticks = ram?.long("sticks")?.toInt()?.takeIf { it in 1..64 },
+                    slots = ram?.long("slots")?.toInt()?.takeIf { it in 1..64 },
+                ),
+                topApps = (o["topApps"] as? JsonArray).orEmpty().mapNotNull { a ->
+                    val j = a as? JsonObject ?: return@mapNotNull null
+                    val b = j.long("bytes") ?: return@mapNotNull null
+                    App((j.str("name") ?: return@mapNotNull null).take(40), b.coerceAtLeast(0))
+                }.take(8),
                 gpus = (o["gpus"] as? JsonArray).orEmpty().mapNotNull { g ->
                     (g as? JsonObject)?.let { Gpu(it.str("name") ?: "GPU", it.num("load")?.toFloat()?.coerceIn(0f, 100f), it.long("memUsed"), it.long("memTotal")) }
                 }.take(4),

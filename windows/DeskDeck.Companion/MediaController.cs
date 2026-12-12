@@ -219,7 +219,7 @@ internal sealed class PcStatusSource : IStatusSource, IDisposable
     private readonly MediaController _media;
     private readonly System.Threading.Timer _poll;
     private readonly System.Threading.Timer _debounce;
-    private JsonObject? _volume, _brightness;
+    private volatile JsonObject? _volume, _brightness;
     private DateTimeOffset _lastBrightnessRead = DateTimeOffset.MinValue;
     private int _polling;
 
@@ -236,7 +236,25 @@ internal sealed class PcStatusSource : IStatusSource, IDisposable
     /// <summary>Coalesces bursts of changes (e.g. while a slider moves) into one update.</summary>
     public void Kick() => _debounce.Change(120, Timeout.Infinite);
 
-    public void BrightnessChangedByUs() => _lastBrightnessRead = DateTimeOffset.MinValue;
+    /// <summary>Volume was just set from the phone: read it back now instead of on the next poll.</summary>
+    public void VolumeChangedByUs()
+    {
+        try
+        {
+            var v = AudioController.Read();
+            _volume = v == null ? null : new JsonObject { ["level"] = Math.Round(v.Value.level, 3), ["muted"] = v.Value.muted };
+        }
+        catch (Exception) { }
+        Kick();
+    }
+
+    /// <summary>Brightness was just requested from the phone: show that value, and leave the slow monitor read for later.</summary>
+    public void BrightnessSetByUs(int percent)
+    {
+        _brightness = new JsonObject { ["level"] = percent };
+        _lastBrightnessRead = DateTimeOffset.Now;
+        Kick();
+    }
 
     private void Poll()
     {

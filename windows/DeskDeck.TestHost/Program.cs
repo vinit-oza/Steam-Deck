@@ -20,7 +20,14 @@ var stats = new ManualStatsSource
     Value = new System.Text.Json.Nodes.JsonObject
     {
         ["cpu"] = new System.Text.Json.Nodes.JsonObject { ["name"] = "Test CPU", ["load"] = 23.5, ["threads"] = 16, ["mhz"] = 4200 },
-        ["ram"] = new System.Text.Json.Nodes.JsonObject { ["used"] = 8L << 30, ["total"] = 16L << 30 },
+        ["ram"] = new System.Text.Json.Nodes.JsonObject
+        {
+            ["used"] = 8L << 30, ["total"] = 16L << 30, ["available"] = 8L << 30, ["cached"] = 3L << 30, ["committed"] = 10L << 30,
+            ["commitLimit"] = 20L << 30, ["processes"] = 211, ["type"] = "DDR4", ["speed"] = 3200, ["sticks"] = 2, ["slots"] = 4,
+        },
+        ["topApps"] = new System.Text.Json.Nodes.JsonArray(
+            new System.Text.Json.Nodes.JsonObject { ["name"] = "chrome", ["bytes"] = 2L << 30 },
+            new System.Text.Json.Nodes.JsonObject { ["name"] = "Code", ["bytes"] = 1L << 30 }),
         ["gpus"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["name"] = "Test GPU", ["load"] = 41.0, ["memUsed"] = 2L << 30, ["memTotal"] = 8L << 30 }),
         ["disks"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["name"] = "C:", ["used"] = 300L << 30, ["total"] = 1000L << 30 }),
         ["net"] = new System.Text.Json.Nodes.JsonObject { ["down"] = 1_250_000, ["up"] = 50_000 },
@@ -31,7 +38,14 @@ var incoming = Path.Combine(dir, "incoming");
 await using var server = new DeckServer(store, exec, pairing, l => Console.WriteLine("LOG " + l), IPAddress.Loopback, port, status,
     stats, new TransferOptions { IncomingDir = incoming, MinFreeBytes = 0 });
 server.ClipboardReceived += (_, _, text) => File.AppendAllText(Path.Combine(dir, "clips.log"), text + "\n");
-server.TransferChanged += u => { if (u.State != "running") File.AppendAllText(Path.Combine(dir, "transfers.log"), $"{(u.Incoming ? "in" : "out")} {u.State} {u.Bytes} {u.BytesPerSecond:0} {u.Detail}\n"); };
+var seen = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
+// transfers.log: "<in|out> <state> <bytes> <bytes/s> <lanes> <id> <detail>", one line per state change.
+server.TransferChanged += u =>
+{
+    if (seen.TryGetValue(u.Id, out var last) && last == u.State) return;
+    seen[u.Id] = u.State;
+    lock (seen) File.AppendAllText(Path.Combine(dir, "transfers.log"), $"{(u.Incoming ? "in" : "out")} {u.State} {u.Bytes} {u.BytesPerSecond:0} {u.Lanes} {u.Id} {u.Detail}\n");
+};
 server.LayoutChanged += id => File.WriteAllText(Path.Combine(dir, "layout.json"), server.GetLayout(id)?.ToJsonString() ?? "");
 server.EditResult += (id, ok, err) => File.AppendAllText(Path.Combine(dir, "edits.log"), (ok ? "ok" : "error " + err) + "\n");
 server.Start();
@@ -45,6 +59,12 @@ while ((line = Console.ReadLine()) != null)
     if (cmd.StartsWith("clip "))
     {
         Console.WriteLine("CLIP " + await server.SendClipboardAsync(cmd[5..]));
+        continue;
+    }
+    if (cmd.StartsWith("xfer "))
+    {
+        var parts = cmd.Split(' ');
+        Console.WriteLine("XFER " + server.ControlTransfer(parts[2], parts[1]));
         continue;
     }
     if (cmd.StartsWith("offer "))

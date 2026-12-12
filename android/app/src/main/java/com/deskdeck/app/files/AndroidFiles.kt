@@ -16,7 +16,10 @@ import com.deskdeck.app.net.IncomingFiles
 import com.deskdeck.app.net.OutgoingFile
 import com.deskdeck.app.net.SavedFile
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import android.os.ParcelFileDescriptor
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -81,15 +84,20 @@ class DownloadsFiles(private val context: Context) : IncomingFiles {
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Couldn't create $name in Downloads")
-        val out = try { cr.openOutputStream(uri, "w") ?: throw IOException("Couldn't write $name") } catch (e: Exception) { cr.delete(uri, null, null); throw e }
+        // A seekable file, so parallel connections can each write their part where it belongs.
+        val os = try {
+            ParcelFileDescriptor.AutoCloseOutputStream(cr.openFileDescriptor(uri, "rw") ?: throw IOException("Couldn't write $name"))
+        } catch (e: Exception) { cr.delete(uri, null, null); throw e }
+        val ch = os.channel
         return object : IncomingFile {
-            override val output: OutputStream = out.buffered(256 * 1024)
+            override fun write(offset: Long, data: ByteArray, off: Int, len: Int) = writeAt(ch, offset, data, off, len)
             override fun commit(): SavedFile {
+                os.close()
                 cr.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
                 val shown = cr.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: name
                 return SavedFile(shown, uri.toString())
             }
-            override fun abort() { runCatching { cr.delete(uri, null, null) } }
+            override fun abort() { runCatching { os.close() }; runCatching { cr.delete(uri, null, null) } }
         }
     }
 
@@ -100,15 +108,24 @@ class DownloadsFiles(private val context: Context) : IncomingFiles {
         while (f.exists()) { f = File(dir, "${name.substringBeforeLast('.')} ($i)${name.substringAfterLast('.', "").let { if (it.isEmpty() || !name.contains('.')) "" else ".$it" }}"); i++ }
         val target = f
         val part = File(dir, ".${target.name}.part")
+        val raf = RandomAccessFile(part, "rw")
+        val ch = raf.channel
         return object : IncomingFile {
-            override val output: OutputStream = FileOutputStream(part).buffered(256 * 1024)
+            override fun write(offset: Long, data: ByteArray, off: Int, len: Int) = writeAt(ch, offset, data, off, len)
             override fun commit(): SavedFile {
+                raf.close()
                 if (!part.renameTo(target)) throw IOException("Couldn't save ${target.name}")
                 return SavedFile(target.name, FileProvider.getUriForFile(context, context.packageName + ".files", target).toString())
             }
-            override fun abort() { part.delete() }
+            override fun abort() { runCatching { raf.close() }; part.delete() }
         }
     }
+}
+
+private fun writeAt(ch: FileChannel, offset: Long, data: ByteArray, off: Int, len: Int) {
+    val bb = ByteBuffer.wrap(data, off, len)
+    var p = offset
+    while (bb.hasRemaining()) p += ch.write(bb, p)
 }
 
 /** Opens a received file in whatever app handles it. Returns an error message, or null. */

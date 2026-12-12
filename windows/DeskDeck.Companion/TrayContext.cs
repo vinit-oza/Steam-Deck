@@ -49,6 +49,15 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("Pair a phone…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PagePair));
         menu.Items.Add("Paired phones…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PagePhones));
         menu.Items.Add("Apps the phone can launch…", null, (_, _) => ShowForm(global::DeskDeck.Companion.MainForm.PageApps));
+        var clip = new ToolStripMenuItem("Clipboard sync") { CheckOnClick = true };
+        clip.Click += (_, _) =>
+        {
+            Store.SetFlag("clipboard", clip.Checked);
+            Log.Add($"Clipboard sync turned {(clip.Checked ? "on" : "off")} on this PC");
+        };
+        menu.Opening += (_, _) => clip.Checked = Store.GetFlag("clipboard", true);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(clip);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 

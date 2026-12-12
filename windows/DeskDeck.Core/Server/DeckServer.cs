@@ -35,6 +35,7 @@ public sealed class DeckServer : IAsyncDisposable
     private readonly IStatsSource? _stats;
     private readonly TransferOptions _xfer;
     private readonly ConcurrentDictionary<string, Offer> _offers = new();
+    private readonly ConcurrentDictionary<string, FileTransferSession> _sessions = new();
     private Task? _statsLoop;
     public static readonly TimeSpan StatsInterval = TimeSpan.FromSeconds(1.5);
     public static readonly TimeSpan OfferLifetime = TimeSpan.FromMinutes(2);
@@ -103,6 +104,9 @@ public sealed class DeckServer : IAsyncDisposable
     public event Action<string, string, string>? ClipboardReceived;
     /// <summary>File transfer progress, both directions.</summary>
     public event Action<TransferUpdate>? TransferChanged;
+
+    /// <summary>True when this connected phone has clipboard sync turned on.</summary>
+    public bool ClipboardOn(string deviceId) => _conns.TryGetValue(deviceId, out var c) && c.ClipOn;
 
     /// <summary>True when at least one connected phone has clipboard sync turned on.</summary>
     public bool AnyClipboardSubscribers => _conns.Values.Any(c => c.ClipOn);
@@ -356,170 +360,115 @@ public sealed class DeckServer : IAsyncDisposable
     }
 
     /// <summary>
-    /// A second, short-lived connection for file data. It authenticates exactly like a session and is only
-    /// accepted while the same phone also has its normal connection open, so revoking the phone stops transfers.
+    /// File-transfer connections. Each one authenticates exactly like a session and is only accepted while the
+    /// same phone also has its normal connection open, so revoking the phone stops transfers. A transfer can use
+    /// several of them ("lanes"): the first gets an id, the others join it with that id and the same pairing.
     /// </summary>
     private async Task XferAsync(Stream stream, byte[] first, JsonObject hello, string remote, CancellationTokenSource hs)
     {
         var (dev, keys) = await AuthenticateAsync(stream, first, hello, hs, "deskdeck-xfer-v1").ConfigureAwait(false);
-        if (!_conns.TryGetValue(dev.Id, out var ctl)) throw new ProtocolException("not_connected", "Connect the phone to this PC first.");
-        var dir = Msg.OptStr(hello, "dir");
         var (chan, _, _) = SecureChannel.ForServer(keys);
         using var _c = chan;
-        using var io = new XferStream(stream, chan);
-        using var life = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, ctl.Cts.Token);
+        using var lane = new XferLane(stream, chan);
         try
         {
-            if (dir == "up") await ReceiveFilesAsync(io, dev, life.Token).ConfigureAwait(false);
-            else if (dir == "down") await SendFilesAsync(io, dev, Msg.OptStr(hello, "offer") ?? "", life.Token).ConfigureAwait(false);
-            else throw new ProtocolException("bad_msg", "Unknown transfer direction");
+            if (!_conns.TryGetValue(dev.Id, out var ctl)) throw new ProtocolException("not_connected", "Connect the phone to this PC first.");
+            if (Int(hello, "xv") < 2) throw new ProtocolException("update", "Update DeskDeck on the phone to 1.6 or newer to transfer files with this PC.");
+            using var life = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, ctl.Cts.Token);
+            var dir = Msg.OptStr(hello, "dir");
+            int lanes = Math.Clamp(Int(hello, "lanes"), 1, FileTransferSession.MaxLanes);
+            switch (dir)
+            {
+                case "lane":
+                {
+                    var sid = Msg.OptStr(hello, "xfer") ?? "";
+                    if (!_sessions.TryGetValue(sid, out var s) || s.DeviceId != dev.Id || !s.TryAddLane(Int(hello, "lane"), lane))
+                        throw new ProtocolException("no_xfer", "That transfer isn't waiting for more connections.");
+                    await lane.WriteJsonAsync(new JsonObject { ["t"] = "lane_ready" }, life.Token).ConfigureAwait(false);
+                    await s.Finished.WaitAsync(life.Token).ConfigureAwait(false);
+                    break;
+                }
+                case "up":
+                {
+                    var into = _xfer.IncomingDir ?? throw new ProtocolException("no_receive", "This PC isn't set up to receive files.");
+                    var id = Guid.NewGuid().ToString("N")[..12];
+                    var s = new FileTransferSession(id, true, dev.Id, dev.Name, lanes, lane, Report, life.Token);
+                    _sessions[id] = s;
+                    try
+                    {
+                        await lane.WriteJsonAsync(new JsonObject { ["t"] = "xfer_ready", ["id"] = id, ["xv"] = 2, ["lanes"] = s.LaneCount }, life.Token).ConfigureAwait(false);
+                        var saved = await s.ReceiveAsync(new DirectorySink(into, _xfer.MinFreeBytes)).ConfigureAwait(false);
+                        _log($"Received {saved.Count} file(s) from {dev.Name}");
+                    }
+                    finally { _sessions.TryRemove(id, out _); }
+                    break;
+                }
+                case "down":
+                {
+                    var offerId = Msg.OptStr(hello, "offer") ?? "";
+                    if (!_offers.TryRemove(offerId, out var offer) || offer.DeviceId != dev.Id || offer.Expires < DateTimeOffset.UtcNow)
+                        throw new ProtocolException("no_offer", "Those files are no longer offered. Send them again from the PC.");
+                    var s = new FileTransferSession(offerId, false, dev.Id, dev.Name, lanes, lane, Report, life.Token);
+                    _sessions[offerId] = s;
+                    try
+                    {
+                        List<OutgoingFile> files;
+                        try
+                        {
+                            files = offer.Paths.Select(p => new FileInfo(p)).Select(f => new OutgoingFile(f.Name, f.Length,
+                                () => new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 0, FileOptions.SequentialScan | FileOptions.Asynchronous))).ToList();
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                        {
+                            Report(new TransferUpdate(dev.Id, dev.Name, offerId, false, "", 0, offer.Paths.Length, 0, 0, 0, "failed", "A file was moved or deleted before sending.", null));
+                            throw new ProtocolException("file_missing", "A file was moved or deleted on the PC.");
+                        }
+                        await lane.WriteJsonAsync(new JsonObject { ["t"] = "xfer_ready", ["id"] = offerId, ["xv"] = 2, ["lanes"] = s.LaneCount }, life.Token).ConfigureAwait(false);
+                        // The phone opens its other lanes, then says which ones are up.
+                        JsonObject start;
+                        try
+                        {
+                            if (await lane.ReadIdleAsync(life.Token).ConfigureAwait(false) != XferLane.KindJson) throw new ProtocolException("bad_msg", "Expected start");
+                            start = lane.LastJson();
+                            if (Msg.OptStr(start, "t") != "start") throw new ProtocolException("bad_msg", "Expected start");
+                        }
+                        catch (Exception e)
+                        {
+                            Report(new TransferUpdate(dev.Id, dev.Name, offerId, false, files[0].Name, 0, files.Count, 0, files.Sum(f => f.Size), 0, "failed", "The phone didn't start the transfer.", null));
+                            if (e is ProtocolException) throw;
+                            return;
+                        }
+                        var want = (start["lanes"] as JsonArray)?.Select(n => (n as JsonValue)?.TryGetValue<int>(out var i) == true ? i : -1).ToArray() ?? [0];
+                        await s.SendAsync(files, want).ConfigureAwait(false);
+                    }
+                    finally { _sessions.TryRemove(offerId, out _); }
+                    break;
+                }
+                default: throw new ProtocolException("bad_msg", "Unknown transfer direction");
+            }
         }
         catch (ProtocolException e)
         {
-            _log($"File transfer with {dev.Name} stopped: {e.Message}");
-            try { await io.WriteJsonAsync(Msg.Error(e.Code, e.Message), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+            _log($"File transfer with {dev.Name} refused: {e.Message}");
+            try { await lane.WriteJsonAsync(Msg.Error(e.Code, e.Message), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         }
     }
 
-    private static async Task<byte> ReadWithIdleAsync(XferStream io, CancellationToken ct)
-    {
-        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        idle.CancelAfter(IdleTimeout);
-        return await io.ReadAsync(idle.Token).ConfigureAwait(false);
-    }
+    private void Report(TransferUpdate u) => TransferChanged?.Invoke(u);
 
-    private async Task ReceiveFilesAsync(XferStream io, PairedDevice dev, CancellationToken ct)
-    {
-        var dir = _xfer.IncomingDir ?? throw new ProtocolException("no_receive", "This PC isn't set up to receive files.");
-        Directory.CreateDirectory(dir);
-        var id = Guid.NewGuid().ToString("N")[..12];
-        await io.WriteJsonAsync(new JsonObject { ["t"] = "xfer_ready", ["id"] = id }, ct).ConfigureAwait(false);
-        var saved = new JsonArray();
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        long batchBytes = 0, lastReport = 0;
-        string current = "";
-        int index = 0, count = 0;
-        long total = 0;
-        try
-        {
-            while (true)
-            {
-                if (await ReadWithIdleAsync(io, ct).ConfigureAwait(false) != XferStream.KindJson) throw new ProtocolException("bad_msg", "Expected a file header");
-                var m = io.LastJson();
-                var t = Msg.OptStr(m, "t");
-                if (t == "end") break;
-                if (t != "file") throw new ProtocolException("bad_msg", "Expected a file header");
-                var size = m["size"]?.GetValue<long>() ?? -1;
-                index = m["index"]?.GetValue<int>() ?? index;
-                count = m["count"]?.GetValue<int>() ?? Math.Max(count, index + 1);
-                total = m["total"]?.GetValue<long>() ?? total;
-                if (size < 0 || size > (1L << 40)) throw new ProtocolException("bad_msg", "Bad file size");
-                current = SafeNames.Clean(Msg.OptStr(m, "name"));
-                var free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))!).AvailableFreeSpace;
-                if (free - size < _xfer.MinFreeBytes) throw new ProtocolException("disk_full", $"Not enough free space on the PC for {current}.");
-                var temp = Path.Combine(dir, "." + Guid.NewGuid().ToString("N") + ".ddpart");
-                try
-                {
-                    using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 0, FileOptions.SequentialScan))
-                    {
-                        if (size > 0) fs.SetLength(size);
-                        long got = 0;
-                        while (got < size)
-                        {
-                            if (await ReadWithIdleAsync(io, ct).ConfigureAwait(false) != XferStream.KindData) throw new ProtocolException("bad_msg", "File data ended early");
-                            var data = io.Last;
-                            if (got + data.Length > size) throw new ProtocolException("bad_msg", "More data than announced");
-                            fs.Write(data.Span);
-                            got += data.Length;
-                            batchBytes += data.Length;
-                            if (sw.ElapsedMilliseconds - lastReport >= 250)
-                            {
-                                lastReport = sw.ElapsedMilliseconds;
-                                TransferChanged?.Invoke(new TransferUpdate(dev.Id, dev.Name, id, true, current, index, count, batchBytes, Math.Max(total, batchBytes), Rate(batchBytes, sw), "running", null, null));
-                            }
-                        }
-                    }
-                    var final = SafeNames.Unique(dir, current);
-                    File.Move(temp, final);
-                    MarkFromInternet(final);
-                    saved.Add(Path.GetFileName(final));
-                    TransferChanged?.Invoke(new TransferUpdate(dev.Id, dev.Name, id, true, Path.GetFileName(final), index, count, batchBytes, Math.Max(total, batchBytes), Rate(batchBytes, sw), "running", null, final));
-                }
-                finally
-                {
-                    if (File.Exists(temp)) try { File.Delete(temp); } catch (IOException) { }
-                }
-            }
-            await io.WriteJsonAsync(new JsonObject { ["t"] = "done", ["saved"] = saved }, ct).ConfigureAwait(false);
-            await io.FlushAsync(ct).ConfigureAwait(false);
-            _log($"Received {saved.Count} file(s) from {dev.Name} ({batchBytes / 1048576.0:0.0} MB, {Rate(batchBytes, sw) / 1048576.0:0.0} MB/s)");
-            TransferChanged?.Invoke(new TransferUpdate(dev.Id, dev.Name, id, true, current, index, count, batchBytes, batchBytes, Rate(batchBytes, sw), "done", $"{saved.Count} file(s) saved", null));
-        }
-        catch (Exception e) when (e is ProtocolException or IOException or OperationCanceledException or UnauthorizedAccessException)
-        {
-            var why = e is ProtocolException pe ? pe.Message : e is UnauthorizedAccessException ? "Windows refused to save the file." : "The connection dropped.";
-            TransferChanged?.Invoke(new TransferUpdate(dev.Id, dev.Name, id, true, current, index, count, batchBytes, Math.Max(total, batchBytes), 0, "failed", why, null));
-            if (e is ProtocolException) throw;
-            if (e is UnauthorizedAccessException) throw new ProtocolException("save_failed", why);
-        }
-    }
+    private static int Int(JsonObject m, string key) => (m[key] as JsonValue)?.TryGetValue<int>(out var i) == true ? i : 0;
 
-    private async Task SendFilesAsync(XferStream io, PairedDevice dev, string offerId, CancellationToken ct)
+    /// <summary>Pause, resume or cancel a transfer shown in the PC app. <paramref name="op"/>: "pause", "resume" or "cancel".</summary>
+    public bool ControlTransfer(string id, string op)
     {
-        if (!_offers.TryRemove(offerId, out var offer) || offer.DeviceId != dev.Id || offer.Expires < DateTimeOffset.UtcNow)
-            throw new ProtocolException("no_offer", "Those files are no longer offered. Send them again from the PC.");
-        var files = offer.Paths.Select(p => new FileInfo(p)).ToList();
-        long total = files.Sum(f => f.Exists ? f.Length : 0), sent = 0, lastReport = 0;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        string current = files[0].Name;
-        int index = 0;
-        await io.WriteJsonAsync(new JsonObject { ["t"] = "xfer_ready", ["id"] = offerId }, ct).ConfigureAwait(false);
-        try
+        if (op == "cancel" && _offers.TryRemove(id, out var offer))
         {
-            for (index = 0; index < files.Count; index++)
-            {
-                var f = files[index];
-                current = f.Name;
-                using var fs = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 0, FileOptions.SequentialScan);
-                long size = fs.Length, done = 0;
-                await io.WriteJsonAsync(new JsonObject { ["t"] = "file", ["name"] = f.Name, ["size"] = size, ["index"] = index, ["count"] = files.Count, ["total"] = total }, ct).ConfigureAwait(false);
-                while (done < size)
-                {
-                    int want = (int)Math.Min(XferStream.Chunk, size - done);
-                    int n = fs.Read(io.DataBuffer.Span[..want]);
-                    if (n <= 0) throw new ProtocolException("file_changed", $"{f.Name} changed while sending.");
-                    await io.WriteDataAsync(n, ct).ConfigureAwait(false);
-                    done += n; sent += n;
-                    if (sw.ElapsedMilliseconds - lastReport >= 250)
-                    {
-                        lastReport = sw.ElapsedMilliseconds;
-                        TransferChanged?.Invoke(new TransferUpdate(dev.Id, dev.Name, offerId, false, current, index, files.Count, sent, total, Rate(sent, sw), "running", null, null));
-                    }
-                }
-            }
-            await io.WriteJsonAsync(new JsonObject { ["t"] = "end" }, ct).ConfigureAwait(false);
-            await io.FlushAsync(ct).ConfigureAwait(false);
-            if (await ReadWithIdleAsync(io, ct).ConfigureAwait(false) != XferStream.KindJson) throw new ProtocolException("bad_msg", "Expected the phone's reply");
-            var reply = io.LastJson();
-            if (Msg.OptStr(reply, "t") != "done") throw new ProtocolException("phone_failed", Msg.OptStr(reply, "message") ?? "The phone couldn't save the files.");
-            _log($"Sent {files.Count} file(s) to {dev.Name} ({sent / 1048576.0:0.0} MB, {Rate(sent, sw) / 1048576.0:0.0} MB/s)");
-            TransferChanged?.Invoke(new TransferUpdate(dev.Id, dev.Name, offerId, false, current, index - 1, files.Count, sent, total, Rate(sent, sw), "done", $"{files.Count} file(s) saved on the phone", null));
+            var name = _conns.TryGetValue(offer.DeviceId, out var c) ? c.Name : "Phone";
+            Report(new TransferUpdate(offer.DeviceId, name, id, false, Path.GetFileName(offer.Paths[0]), 0, offer.Paths.Length, 0, 0, 0, "cancelled", "Cancelled on the PC", null));
+            return true;
         }
-        catch (Exception e) when (e is ProtocolException or IOException or OperationCanceledException or UnauthorizedAccessException)
-        {
-            var why = e is ProtocolException pe ? pe.Message : e is UnauthorizedAccessException or FileNotFoundException ? $"Couldn't read {current}." : "The connection dropped.";
-            TransferChanged?.Invoke(new TransferUpdate(dev.Id, dev.Name, offerId, false, current, index, files.Count, sent, total, 0, "failed", why, null));
-            if (e is ProtocolException) throw;
-        }
-    }
-
-    private static double Rate(long bytes, System.Diagnostics.Stopwatch sw) => bytes / Math.Max(0.001, sw.Elapsed.TotalSeconds);
-
-    /// <summary>Tags a received file as downloaded, so Windows warns before running a program that came from the phone.</summary>
-    private static void MarkFromInternet(string path)
-    {
-        if (!OperatingSystem.IsWindows()) return;
-        try { File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n"); } catch (Exception) { /* not NTFS */ }
+        if (!_sessions.TryGetValue(id, out var s)) return false;
+        return op switch { "pause" => s.Pause(), "resume" => s.Resume(), "cancel" => s.Cancel(), _ => false };
     }
 
     private async Task SessionAsync(Stream stream, byte[] first, JsonObject hello, string remote, CancellationTokenSource hs)
@@ -653,6 +602,7 @@ public sealed class DeckServer : IAsyncDisposable
         var id = Msg.Str(m, "id");
         if (id.Length is 0 or > 64) throw new ProtocolException("bad_msg", "Bad command id");
         ActionResult res;
+        bool quiet = false;
         if (!_recent.GetOrAdd(c.DeviceId, _ => new RecentIds()).Add(id))
         {
             res = new ActionResult("duplicate", "Already handled; not repeated");
@@ -662,12 +612,14 @@ public sealed class DeckServer : IAsyncDisposable
             try
             {
                 var action = ActionParser.Parse(m["action"] as JsonObject ?? throw new ProtocolException("bad_msg", "Missing action"));
+                // Sliders send many small steps; logging each one would flood the activity list.
+                quiet = action is VolumeSetAction or BrightnessSetAction or SeekAction;
                 lock (_execLock) res = _exec.Execute(action);
             }
             catch (ProtocolException e) { res = ActionResult.Failed(e.Message); }
             catch (Exception e) { res = ActionResult.Failed("PC error: " + e.Message); }
         }
-        _log($"{c.Name}: {res.Status} - {res.Detail}");
+        if (!quiet || res.Status != "sent") _log($"{c.Name}: {res.Status} - {res.Detail}");
         await SendAsync(c, new JsonObject { ["t"] = "result", ["id"] = id, ["status"] = res.Status, ["detail"] = res.Detail }).ConfigureAwait(false);
     }
 

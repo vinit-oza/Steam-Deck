@@ -172,12 +172,12 @@ object PcProtocol {
      * Mutual proof of the pairing secret plus a fresh key exchange. [kind] is "hello" for the normal
      * connection or "xfer_hello" for a file-transfer connection; [info] separates their keys.
      */
-    internal fun authenticate(c: Connected, deviceId: String, psk: ByteArray, kind: String, info: String, extra: Map<String, String> = emptyMap()): SecureChannel {
+    internal fun authenticate(c: Connected, deviceId: String, psk: ByteArray, kind: String, info: String, extra: Map<String, Any> = emptyMap()): SecureChannel {
         val eph = DdCrypto.newEphemeral()
         val hello = Wire.bytes(buildJsonObject {
             put("t", kind); put("v", VERSION); put("deviceId", deviceId)
             put("epk", Wire.enc(DdCrypto.publicSpki(eph))); put("n", Wire.enc(DdCrypto.random(16)))
-            extra.forEach { (k, v) -> put(k, v) }
+            extra.forEach { (k, v) -> if (v is Number) put(k, v) else put(k, v.toString()) }
         })
         Frames.write(c.output, hello)
         val replyBytes = Frames.read(c.input)

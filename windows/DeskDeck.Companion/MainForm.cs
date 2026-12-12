@@ -137,6 +137,7 @@ internal sealed class MainForm : Form
             case "setFlag":
                 var name = S("name"); var on = B("value");
                 if (name is "closeToTray" or "usb" or "bluetooth" or "clipboard") _ctx.Store.SetFlag(name, on);
+                if (name == "clipboard") _ctx.Log.Add($"Clipboard sync turned {(on ? "on" : "off")} on this PC");
                 if (name == "usb") _ctx.Usb?.SetEnabled(on);
                 if (name == "bluetooth") _ctx.Bluetooth?.SetEnabled(on);
                 Schedule();
@@ -149,6 +150,10 @@ internal sealed class MainForm : Form
                     if (dlg.ShowDialog(this) == DialogResult.OK) OfferFiles(S("deviceId"), dlg.FileNames.ToList());
                 break;
             case "openIncoming": TrayContext.OpenFolder(_ctx.IncomingDir); break;
+            case "xfer":
+                var op = S("op");
+                if (op is "pause" or "resume" or "cancel" && _ctx.Server?.ControlTransfer(S("id"), op) != true) Schedule();
+                break;
             case "showFile":
                 var path = S("path");
                 // Only reveal files DeskDeck itself saved.
@@ -299,6 +304,7 @@ internal sealed class MainForm : Form
             ["connections"] = new JsonArray(conns.Select(c => (JsonNode)new JsonObject
             {
                 ["deviceId"] = c.DeviceId, ["name"] = c.DeviceName, ["transport"] = TrayContext.TransportOf(c.Remote), ["remote"] = c.Remote,
+                ["clip"] = _ctx.Server?.ClipboardOn(c.DeviceId) ?? false, ["link"] = NetLink.Describe(c.Remote),
             }).ToArray()),
             ["devices"] = new JsonArray(_ctx.Store.Devices.Select(d =>
             {
@@ -325,6 +331,7 @@ internal sealed class MainForm : Form
             {
                 ["id"] = t.Id, ["device"] = t.DeviceName, ["incoming"] = t.Incoming, ["name"] = t.Name, ["index"] = t.Index, ["count"] = t.Count,
                 ["bytes"] = t.Bytes, ["total"] = t.Total, ["bps"] = t.BytesPerSecond, ["state"] = t.State, ["detail"] = t.Detail, ["path"] = t.SavedPath,
+                ["lanes"] = t.Lanes, ["active"] = t.Active,
             }).ToArray()),
             ["incomingDir"] = _ctx.IncomingDir,
             ["log"] = new JsonArray(_ctx.Log.Snapshot().TakeLast(60).Select(s => (JsonNode)s).ToArray()),

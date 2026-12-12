@@ -1,4 +1,4 @@
-# DeskDeck (version 1.5)
+# DeskDeck (version 1.6)
 
 Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
 page, up to 8 swipeable pages). Tiles can run
@@ -134,6 +134,60 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
   elevates). The phone shows "blocked" when the companion can detect that.
 * Ctrl+Alt+Delete and Win+L are refused: Windows reserves them.
 
+### New in 1.6
+**Install both new builds.** File transfer changed in 1.6, so a 1.6 phone and a 1.5 PC (or the other way
+round) can still connect and use tiles, but Files says "Update DeskDeck on the PC/phone to 1.6".
+
+**RAM on the PC stats page.** The RAM card shows GB used, the total, how much is free and a percentage
+gauge with a history line. Tap it (or **Top RAM apps**) for the details: in use, available, cached,
+committed, number of processes, memory type, speed and slots used (when Windows reports them), and the
+apps using the most memory, with all of an app's processes added together. Up time moved into the CPU card.
+
+**Faster file transfer.**
+* Transfers of 8 MB or more now run over **4 parallel encrypted connections** instead of one. The
+  encryption work is spread over several CPU cores on both sides, and a short Wi-Fi hiccup on one
+  connection no longer stalls the others.
+* The phone no longer fixes its network buffer sizes. In 1.5 those fixed sizes were the most likely
+  reason for your ~105 Mbps: they stop Android from growing its buffers to suit a fast Wi-Fi link.
+* Speed is shown in **MB/s** with Mbps in brackets, e.g. "71.0 MB/s (568 Mbps)", plus time left; a
+  finished transfer shows its average. 1 MB/s = 8 Mbps, so 900 Mbps is about 112 MB/s.
+* The phone's Files screen shows its Wi-Fi link, e.g. "Wi-Fi 6 · 5 GHz · link 1201 Mbps, up to about
+  75 MB/s on this link". The PC's Send files page shows how the PC is connected, e.g. "Ethernet cable
+  (link 1 Gbps)" or "Wi-Fi (link 866 Mbps)".
+* **What 900 Mbps needs**, all at once: a Wi-Fi 6 (or a good Wi-Fi 5) phone showing a link of 1200 Mbps
+  or more, close to the router on 5 GHz or 6 GHz; the PC on a gigabit **Ethernet cable** (a PC on Wi-Fi
+  shares the air with the phone and roughly halves the speed); and a phone CPU from about 2017 or later
+  (older ones can't encrypt that fast). Real Wi-Fi gives about half the link rate, so a phone showing
+  "link 866 Mbps" tops out around 50 MB/s and "link 433 Mbps" around 25 MB/s, whatever the app does.
+  If Files says **2.4 GHz**, join your router's 5 GHz network.
+* I could not measure real Wi-Fi speed (no phone here): see the honest test table in CHECKLIST.md.
+
+**Pause, resume and stop transfers.** Each running transfer has ⏸ / ▶ and ✕ buttons, on the phone's Files
+screen and on the PC's Send files page. Either side can pause, resume or stop; the other side shows
+"Paused on the PC" or "Cancelled on the phone · 1 of 2 saved". Files that finished before you stopped
+are kept; the half-received file is deleted. A transfer the PC offered can also be cancelled before the
+phone picks it up.
+
+**Clipboard sync switch on Windows.** The PC's Home page has a **Clipboard sync** card with a switch,
+and the tray icon menu has a **Clipboard sync** tick. They do the same as Settings → Clipboard sync.
+Sync still only happens when the phone's own Clipboard switch is on too.
+
+**Upright or sideways.** The new button at the right end of the phone's top bar switches DeskDeck
+between landscape (sideways, the default for a desk stand) and portrait (upright). Your choice is
+remembered. Upright, the top bar shows icons only, the stats page stacks its cards, and Files puts the
+**+** card above the list.
+
+**Smoother sliders and media controls.**
+* Volume and brightness sliders (phone and PC window) no longer jump back while you drag: the slider
+  follows your finger, sends at most every 60 ms (always including the final value), and keeps your value
+  after you let go until the PC confirms it.
+* The phone's slider thumb jumps straight to where you touch.
+* The PC applies only the newest brightness value when several arrive quickly, on a background worker,
+  so a slow monitor doesn't queue up old values. Volume is read back right after it's set, so the phone
+  doesn't briefly show the old level.
+* Play/pause changes the button at once; the song position moves smoothly and only corrects itself
+  when it's more than 1.5 s off.
+
 ### PC stats page (1.5)
 Swipe right from Home (Home is still the first screen you see) to open **PC stats**: CPU load, clock
 speed and threads, RAM used, GPU load and video memory, free space on each drive, network speed and
@@ -160,11 +214,8 @@ on the phone in **Downloads/DeskDeck** (Android 8 and 9: in DeskDeck's own Downl
 can also share files from any app with **Send to PC**.
 * Works when the phone is connected over **Wi-Fi** (not over the USB cable or Bluetooth).
 * Speed: files go straight from phone to PC over your own network, encrypted, with no cloud, no
-  size limit and no throttling. Each transfer uses its own connection with large blocks and no
-  waiting between them, and the phone keeps Wi-Fi in high-performance mode while it runs. The
-  real ceiling is your Wi-Fi: about 300–600 Mbps on a typical Wi-Fi 5 router, up to around
-  1 Gbps or more on Wi-Fi 6/6E/7 close to the router with a wired PC. Gigabit speeds are only
-  possible when both the router link and the phone support them.
+  size limit and no throttling. The phone keeps Wi-Fi in high-performance, low-latency mode while a
+  transfer runs. See **New in 1.6** for the parallel connections and what limits the speed.
 * Received files on Windows are tagged like downloads, so Windows warns before running a program
   that came from the phone.
 
@@ -175,7 +226,8 @@ can also share files from any app with **Send to PC**.
   when the window closes. Stats are only measured while a phone shows them; the clipboard is only
   read when a phone has sync on.
 * Phone: stats only flow while the stats page is on screen and the app is open; transfers stream
-  through fixed ~512 KB buffers whatever the file size; off-screen pages aren't kept in memory.
+  through a few fixed 512 KB blocks (about 5 MB with 4 connections) whatever the file size;
+  off-screen pages aren't kept in memory.
 
 ### Look (1.4)
 Both apps use one black glass theme. Black is the main colour; yellow and green are only small
@@ -225,6 +277,10 @@ Taps are never queued or replayed after reconnecting.
 * Tile edits from the PC come only over an authenticated connection, and the phone re-checks them
   (same shortcut and link rules, keeps its own tile ids) before saving. The phone's layout is sent
   only to the paired PC and contains no pairing secrets.
+* File transfers: every parallel connection does the same paired-key handshake with its own fresh
+  keys, and the PC accepts it only while that phone's normal connection is up. An extra connection
+  can only join a transfer that its own phone started, and only before data starts flowing. Received
+  file names are cleaned (no paths, no reserved names) and files land only in Downloads\DeskDeck.
 
 ## Build from source
 

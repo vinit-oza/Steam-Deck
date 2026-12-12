@@ -1,5 +1,6 @@
 package com.deskdeck.app
 
+import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -19,7 +20,10 @@ import com.deskdeck.app.ui.LocalGlassQuality
 import com.deskdeck.app.ui.glassQualityFor
 import com.deskdeck.app.net.PcStatus
 import com.deskdeck.app.service.ConnectionService
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -46,6 +50,11 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
         }
         val quality = glassQualityFor(this)
+        // The rotate button on the main screen switches between landscape and portrait (either way up).
+        applyOrientation(app.display.settings.value.portrait)
+        lifecycleScope.launch {
+            app.display.settings.map { it.portrait }.distinctUntilChanged().collect { applyOrientation(it) }
+        }
         setContent {
             CompositionLocalProvider(LocalGlassQuality provides quality) {
                 DeskDeckTheme {
@@ -54,6 +63,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (!app.hasLocalNetworkPermission() && app.connection.pairedPc() != null) requestLocalNetwork()
+    }
+
+    private fun applyOrientation(portrait: Boolean) {
+        val want = if (portrait) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (requestedOrientation != want) requestedOrientation = want
     }
 
     private val notificationRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }

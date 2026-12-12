@@ -63,17 +63,56 @@ internal sealed class WindowsExecutor(IDeckStore store, MediaController? media =
     private ActionResult SetVolume(float level)
     {
         var err = AudioController.SetLevel(level);
-        status?.Kick();
+        // Report the new level right away, so the phone's slider doesn't jump back to the old one.
+        status?.VolumeChangedByUs();
         return err == null ? ActionResult.Sent($"PC volume set to {Math.Round(level * 100)}%.") : ActionResult.Failed(err);
     }
 
+    private int _brightnessWanted = -1;
+    private int _brightnessBusy;
+    private bool? _brightnessWorks;
+
+    /// <summary>
+    /// Monitors take a tenth of a second or more per brightness change (DDC/CI), so while a slider moves only
+    /// the newest value is applied, on a background thread; older ones are skipped instead of piling up.
+    /// </summary>
     private ActionResult SetBrightness(int percent)
     {
-        var n = BrightnessController.Set(percent);
-        status?.BrightnessChangedByUs();
-        return n > 0
-            ? ActionResult.Sent($"Brightness set to {percent}% on {n} display{(n > 1 ? "s" : "")}.")
+        percent = Math.Clamp(percent, 0, 100);
+        if (_brightnessWorks == null)
+        {
+            var n = BrightnessController.Set(percent);
+            _brightnessWorks = n > 0;
+            if (n > 0) status?.BrightnessSetByUs(percent);
+        }
+        else if (_brightnessWorks == true)
+        {
+            Volatile.Write(ref _brightnessWanted, percent);
+            status?.BrightnessSetByUs(percent);
+            if (Interlocked.Exchange(ref _brightnessBusy, 1) == 0) _ = Task.Run(ApplyBrightness);
+        }
+        return _brightnessWorks == true
+            ? ActionResult.Sent($"Brightness change to {percent}% sent to the display.")
             : ActionResult.Failed("No display on this PC lets Windows change its brightness. External monitors need DDC/CI turned on in their own menu.");
+    }
+
+    private void ApplyBrightness()
+    {
+        try
+        {
+            while (true)
+            {
+                var want = Interlocked.Exchange(ref _brightnessWanted, -1);
+                if (want < 0) break;
+                if (BrightnessController.Set(want) == 0) _brightnessWorks = null; // display went away; check again next time
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _brightnessBusy, 0);
+            // A value may have arrived just as the loop ended.
+            if (Volatile.Read(ref _brightnessWanted) >= 0 && Interlocked.Exchange(ref _brightnessBusy, 1) == 0) _ = Task.Run(ApplyBrightness);
+        }
     }
 
     private static ActionResult OpenUrl(Uri url)

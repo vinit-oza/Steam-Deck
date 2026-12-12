@@ -39,20 +39,28 @@ import com.deskdeck.app.net.TransferState
 import java.security.MessageDigest
 
 class DirFiles(private val dir: File) : IncomingFiles {
+    /** Slows writes down so pause/cancel can be tested mid-transfer on a fast machine. */
+    @Volatile var delayMs = 0L
     override fun begin(name: String, size: Long): IncomingFile {
         val f = File(dir, name.substringAfterLast('/'))
-        val out = f.outputStream().buffered(1 shl 20)
+        val raf = java.io.RandomAccessFile(f, "rw")
         return object : IncomingFile {
-            override val output = out
-            override fun commit() = SavedFile(f.name, f.path)
-            override fun abort() { f.delete() }
+            override fun write(offset: Long, data: ByteArray, off: Int, len: Int) {
+                if (delayMs > 0) Thread.sleep(delayMs)
+                val bb = java.nio.ByteBuffer.wrap(data, off, len); var p = offset
+                while (bb.hasRemaining()) p += raf.channel.write(bb, p)
+            }
+            override fun commit(): SavedFile { raf.close(); return SavedFile(f.name, f.path) }
+            override fun abort() { raf.close(); f.delete() }
         }
     }
 }
 
-class DiskFile(private val f: File, override val name: String = f.name) : OutgoingFile {
+class DiskFile(private val f: File, override val name: String = f.name, private val delayMs: Long = 0) : OutgoingFile {
     override val size get() = f.length()
-    override fun open() = f.inputStream()
+    override fun open(): java.io.InputStream = if (delayMs == 0L) f.inputStream() else object : java.io.FilterInputStream(f.inputStream()) {
+        override fun read(b: ByteArray, off: Int, len: Int): Int { Thread.sleep(delayMs); return super.read(b, off, len) }
+    }
 }
 
 fun sha(f: File) = MessageDigest.getInstance("SHA-256").let { md -> f.inputStream().use { i -> val b = ByteArray(1 shl 20); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }; md.digest().joinToString("") { "%02x".format(it) } }
@@ -101,7 +109,8 @@ class InteropTest {
         var usb = false
         val dataDir = File(codeFile!!.parentFile, "data")
         val phoneFiles = File(codeFile!!.parentFile, "phone-files").apply { mkdirs() }
-        val cm = ConnectionManager(store, scope, "Interop phone", layoutSync = layouts, tryUsb = { usb }, incomingFiles = DirFiles(phoneFiles))
+        val sink = DirFiles(phoneFiles)
+        val cm = ConnectionManager(store, scope, "Interop phone", layoutSync = layouts, tryUsb = { usb }, incomingFiles = sink)
         suspend fun waitFor(ms: Long = 15_000, p: (PcStatus) -> Boolean) = withTimeout(ms) { cm.status.first(p) }
 
         step("wrong code is refused")
@@ -202,7 +211,7 @@ class InteropTest {
         delay(800)
         assertEquals(1, clips.size)
 
-        step("files: phone sends a 300 MB file and a photo to the PC (speed is localhost, not Wi-Fi)")
+        step("files: phone sends a 300 MB file and a photo to the PC over 4 connections (speed is localhost, not Wi-Fi)")
         val big = File(phoneFiles, "video.mp4").apply { java.io.RandomAccessFile(this, "rw").use { r -> val b = ByteArray(1 shl 20); java.util.Random(1).nextBytes(b); repeat(300) { r.write(b) } } }
         val small = File(phoneFiles, "photo 1.jpg").apply { writeBytes(ByteArray(123_457) { (it * 31).toByte() }) }
         assertTrue("refused over the cable", cm.sendFiles(listOf(DiskFile(small)))!!.contains("Wi-Fi only"))
@@ -210,26 +219,126 @@ class InteropTest {
         host("kick")
         withTimeout(30_000) { cm.status.first { it is PcStatus.Connected && it.transport == Transport.WIFI } }
         cm.setClipboardSync(false)
-        assertEquals(null, cm.sendFiles(listOf(DiskFile(big), DiskFile(small))))
-        val up = withTimeout(120_000) { cm.transfers.first { l -> l.firstOrNull()?.state?.let { it != TransferState.RUNNING } == true } }.first()
-        assertEquals(up.detail, TransferState.DONE, up.state)
         val inDir = File(dataDir, "incoming")
+        fun log() = File(dataDir, "transfers.log").takeIf { it.exists() }?.readLines().orEmpty()
+        suspend fun logLine(prefix: String, ms: Long = 20_000) = withTimeout(ms) { while (log().none { it.startsWith(prefix) }) delay(50); log().last { it.startsWith(prefix) } }
+        fun ids(prefix: String) = log().filter { it.startsWith(prefix) }.map { it.split(' ')[5] }.toSet()
+        suspend fun newId(prefix: String, known: Set<String>) = withTimeout(20_000) { while ((ids(prefix) - known).isEmpty()) delay(50); (ids(prefix) - known).first() }
+        suspend fun finished(id: String) = withTimeout(120_000) { cm.transfers.first { l -> l.firstOrNull { it.id == id }?.active == false } }.first { it.id == id }
+        assertEquals(null, cm.sendFiles(listOf(DiskFile(big), DiskFile(small))))
+        val upId = cm.transfers.value.first().id
+        val up = finished(upId)
+        assertEquals(up.detail, TransferState.DONE, up.state)
+        assertEquals(4, up.lanes)
         assertEquals(sha(big), sha(File(inDir, "video.mp4")))
         assertEquals(sha(small), sha(File(inDir, "photo 1.jpg")))
-        println("UPLOAD ${"%.0f".format(up.bytesPerSec / 1048576)} MB/s (${"%.2f".format(up.bytesPerSec * 8 / 1e9)} Gbps) over localhost")
+        assertTrue(logLine("in done").split(' ')[4] == "4")
+        println("UPLOAD 4 lanes: ${"%.0f".format(up.bytesPerSec / 1e6)} MB/s (${"%.2f".format(up.bytesPerSec * 8 / 1e9)} Gbps) over localhost")
+        run {
+            val pc = store.load()!!
+            for (lanes in listOf(1, 4)) {
+                var last: com.deskdeck.app.net.Transfer? = null
+                val saved = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    com.deskdeck.app.net.FileTransfer.upload("127.0.0.1", pc.port, pc.deviceId, pc.psk, listOf(DiskFile(big, "bench-$lanes.bin")), "bench$lanes", { last = it }, lanes = lanes)
+                }
+                assertEquals(listOf("bench-$lanes.bin"), saved)
+                println("UPLOAD benchmark, $lanes lane(s): ${"%.0f".format(last!!.bytesPerSec / 1e6)} MB/s")
+                File(inDir, "bench-$lanes.bin").delete()
+            }
+        }
 
-        step("files: PC sends two files; the phone fetches them over its own authenticated connection")
+        step("files: phone pauses and resumes an upload; nothing moves while paused")
+        assertEquals(null, cm.sendFiles(listOf(DiskFile(big, "paused.mp4", 10))))
+        val pId = cm.transfers.value.first().id
+        withTimeout(20_000) { cm.transfers.first { l -> (l.firstOrNull { it.id == pId }?.bytes ?: 0) > 20_000_000 } }
+        assertTrue(cm.pauseTransfer(pId))
+        assertTrue(logLine("in paused").endsWith("Paused on the phone"))
+        delay(600)
+        val b1 = cm.transfers.value.first { it.id == pId }.bytes
+        delay(2500)
+        val p2 = cm.transfers.value.first { it.id == pId }
+        assertEquals(TransferState.PAUSED, p2.state)
+        assertEquals(b1, p2.bytes)
+        assertTrue(p2.bytes < big.length())
+        assertTrue(cm.resumeTransfer(pId))
+        val pDone = finished(pId)
+        assertEquals(pDone.detail, TransferState.DONE, pDone.state)
+        assertEquals(sha(big), sha(File(inDir, "paused.mp4")))
+
+        step("files: the PC pauses and resumes an upload, then the PC cancels one")
+        var known = ids("in ")
+        assertEquals(null, cm.sendFiles(listOf(DiskFile(big, "pc-paused.mp4", 10))))
+        val qId = cm.transfers.value.first().id
+        withTimeout(20_000) { cm.transfers.first { l -> (l.firstOrNull { it.id == qId }?.bytes ?: 0) > 20_000_000 } }
+        val pcId = newId("in running", known)
+        host("xfer pause $pcId")
+        withTimeout(10_000) { cm.transfers.first { l -> l.firstOrNull { it.id == qId }?.state == TransferState.PAUSED } }
+        assertEquals("Paused on the PC", cm.transfers.value.first { it.id == qId }.detail)
+        host("xfer resume $pcId")
+        assertEquals(TransferState.DONE, finished(qId).state)
+        assertEquals(sha(big), sha(File(inDir, "pc-paused.mp4")))
+        known = ids("in ")
+        assertEquals(null, cm.sendFiles(listOf(DiskFile(small, "kept.jpg"), DiskFile(big, "pc-cancelled.mp4", 10))))
+        val rId = cm.transfers.value.first().id
+        withTimeout(20_000) { cm.transfers.first { l -> (l.firstOrNull { it.id == rId }?.bytes ?: 0) > 20_000_000 } }
+        val rPc = newId("in running", known)
+        host("xfer cancel $rPc")
+        val r = finished(rId)
+        assertEquals(r.detail, TransferState.CANCELLED, r.state)
+        assertEquals("Cancelled on the PC · 1 of 2 saved", r.detail)
+        assertTrue(logLine("in cancelled").contains("Cancelled on the PC"))
+        assertTrue(File(inDir, "kept.jpg").exists())
+        assertTrue(!File(inDir, "pc-cancelled.mp4").exists())
+
+        step("files: phone cancels an upload; the PC removes the partial file")
+        assertEquals(null, cm.sendFiles(listOf(DiskFile(big, "cancelled.mp4", 10))))
+        val cId = cm.transfers.value.first().id
+        withTimeout(20_000) { cm.transfers.first { l -> (l.firstOrNull { it.id == cId }?.bytes ?: 0) > 20_000_000 } }
+        assertTrue(cm.cancelTransfer(cId))
+        val cRes = finished(cId)
+        assertEquals(cRes.detail, TransferState.CANCELLED, cRes.state)
+        assertEquals("Cancelled on the phone", cRes.detail)
+        withTimeout(10_000) { while (log().none { it.startsWith("in cancelled") && it.endsWith("Cancelled on the phone") }) delay(50) }
+        delay(300)
+        assertEquals(emptyList<String>(), inDir.listFiles()!!.map { it.name }.filter { it.endsWith(".ddpart") || it == "cancelled.mp4" })
+
+        step("files: PC sends files; the phone fetches them over its own authenticated connections")
         val pcDir = File(codeFile!!.parentFile, "pc-files").apply { mkdirs() }
         val doc = File(pcDir, "report.pdf").apply { writeBytes(ByteArray(2_000_000) { (it % 251).toByte() }) }
         val pic = File(pcDir, "screenshot.png").apply { writeBytes(ByteArray(70_000) { (it % 13).toByte() }) }
         val before = cm.transfers.value.size
         host("offer ${doc.path}|${pic.path}")
-        val down = withTimeout(60_000) { cm.transfers.first { l -> l.size > before && l.first().incoming && l.first().state != TransferState.RUNNING } }.first()
+        val down = withTimeout(60_000) { cm.transfers.first { l -> l.size > before && l.first().incoming && !l.first().active } }.first()
         assertEquals(down.detail, TransferState.DONE, down.state)
         assertEquals(listOf("report.pdf", "screenshot.png"), down.saved.map { it.name })
         assertEquals(sha(doc), sha(File(phoneFiles, "report.pdf")))
         assertEquals(sha(pic), sha(File(phoneFiles, "screenshot.png")))
-        withTimeout(10_000) { while (File(dataDir, "transfers.log").readLines().none { it.startsWith("out done") }) delay(100) }
+        withTimeout(10_000) { while (log().none { it.startsWith("out done") }) delay(100) }
+        File(phoneFiles, "report.pdf").delete()
+
+        step("files: PC sends a 300 MB file over 4 connections; the PC pauses it, the phone cancels it, then a full run")
+        val movie = File(pcDir, "movie.mkv").apply { big.copyTo(this, overwrite = true) }
+        sink.delayMs = 10
+        host("offer ${movie.path}")
+        val dl = withTimeout(20_000) { cm.transfers.first { l -> l.firstOrNull()?.let { it.incoming && it.bytes > 20_000_000 } == true } }.first()
+        host("xfer pause ${dl.id}")
+        withTimeout(10_000) { cm.transfers.first { l -> l.first { it.id == dl.id }.state == TransferState.PAUSED } }
+        assertEquals("Paused on the PC", cm.transfers.value.first { it.id == dl.id }.detail)
+        val mark = log().size
+        assertTrue(cm.resumeTransfer(dl.id))
+        withTimeout(10_000) { while (log().drop(mark).none { it.startsWith("out running") && it.contains(dl.id) }) delay(50) }
+        assertTrue(cm.cancelTransfer(dl.id))
+        val dlRes = finished(dl.id)
+        assertEquals(dlRes.detail, TransferState.CANCELLED, dlRes.state)
+        assertEquals(4, dlRes.lanes)
+        assertTrue(!File(phoneFiles, "movie.mkv").exists())
+        withTimeout(10_000) { while (log().none { it.startsWith("out cancelled") && it.endsWith("Cancelled on the phone") }) delay(50) }
+        sink.delayMs = 0
+        host("offer ${movie.path}")
+        val full = withTimeout(120_000) { cm.transfers.first { l -> l.firstOrNull()?.let { it.incoming && it.id != dl.id && !it.active } == true } }.first()
+        assertEquals(full.detail, TransferState.DONE, full.state)
+        assertEquals(sha(big), sha(File(phoneFiles, "movie.mkv")))
+        println("DOWNLOAD 4 lanes: ${"%.0f".format(full.bytesPerSec / 1e6)} MB/s over localhost")
 
         step("PC revokes the phone: live connection closes and reconnects are refused")
         host("revoke")

@@ -1,4 +1,4 @@
-# DeskDeck 1.5: test it yourself
+# DeskDeck 1.6: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
@@ -119,6 +119,20 @@ Windows version you used.
 - [ ] O10. Connect over the USB cable instead of Wi-Fi: Files says it needs Wi-Fi; nothing is sent.
 - [ ] O11. Close the DeskDeck window (X) and check Task Manager: the "msedgewebview2" processes under DeskDeck go away and memory drops; reopening from the tray works.
 
+## P. RAM, faster transfers, rotate, smooth sliders (1.6)
+Install **both** 1.6 builds first.
+- [ ] P1. PC stats: the RAM card shows "X GB used", "of Y GB", "Z GB free" and a %, close to Task Manager → Memory. Tap it: the details list (available, cached, committed, processes, DDR type/speed/slots) and the top apps roughly match Task Manager.
+- [ ] P2. Files: the phone shows its Wi-Fi line (Wi-Fi standard, band, link Mbps). Write it down, and the PC's link line on Send files (Ethernet or Wi-Fi + link speed).
+- [ ] P3. Send one large video (1 GB or more) phone → PC. Note the speed in MB/s (and Mbps) shown while it runs and the average at the end. Compare with your 1.5 result (about 13 MB/s / 105 Mbps).
+- [ ] P4. Same file PC → phone (drag onto the PC window). Note the speed.
+- [ ] P5. If the speed is far below the "up to about … MB/s on this link" line: try with the phone near the router on 5 GHz and the PC on an Ethernet cable, and tell me both results.
+- [ ] P6. During a big transfer tap ⏸ on the phone: both sides show Paused; ▶ continues from where it stopped. Do the same from the PC window.
+- [ ] P7. Tap ✕ during a 3-file transfer: both sides show "Cancelled on … · k of 3 saved"; the finished files are kept, no half file is left in Downloads\DeskDeck (or the phone's Downloads/DeskDeck).
+- [ ] P8. Windows Home → Clipboard sync switch, and tray icon → Clipboard sync: turning either off stops sync (O4/O5); the other one follows when you reopen it.
+- [ ] P9. Phone top bar → rotate button: the app turns upright; Home, tiles, PC stats and Files all fit with nothing cut off. Tap again for sideways. Close and reopen the app: it remembers.
+- [ ] P10. Drag the volume and brightness sliders slowly and quickly, on the phone and in the PC window: the thumb follows your finger without jumping back, and the PC ends on the value you let go at.
+- [ ] P11. Play/pause from the phone: the button changes at once; the song position moves smoothly without jumping.
+
 ## F. Old hardware feel
 - [ ] F1. On your oldest phone, tap tiles quickly: each press reacts at once, no stutter when the message bar appears.
 - [ ] F2. Leave it on the desk for an hour on the charger: screen stays on, clock keeps the right time.
@@ -129,7 +143,7 @@ Windows version you used.
 
 | Check | Result |
 |---|---|
-| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.5 MB) and Android lint has no errors | Passed |
+| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.6 MB) and Android lint has no errors (warnings only) | Passed |
 | Windows companion builds as a self-contained win-x64 exe | Passed (built on Linux; **not run on Windows**) |
 | 39 server tests (xUnit), including website address rules and the new action types,: pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
 | Phone connection code vs. the real Windows server code (TestHost records actions instead of pressing keys): wrong code, pair, connect, hotkey/media/launch, PC drops link, PC website, mic toggle, offline taps not sent, reconnect with no replay, pause/resume, revoke, re-pair, forget | Passed |
@@ -145,9 +159,16 @@ Windows version you used.
 | 1.5: phone code vs. real server code: stats page on/off, clipboard both ways and off again, 300 MB + photo upload with matching SHA-256, PC sends two files to the phone with matching SHA-256, refused over the USB path | Passed. Upload measured 78 MB/s (0.65 Gbps) on localhost in this cloud machine, limited by its desktop Java encryption speed, not the protocol; the phone uses Android's hardware-accelerated crypto, so real speed depends on your Wi-Fi |
 | 1.5: stats page, Clipboard and Files screens, Windows Send files page, rendered as previews | Looked right; **not run** on a real phone or Windows |
 | 1.5: Windows stats readers (CPU times, memory, GPU performance counters, DXGI adapter names), clipboard listener, WebView2 drag and drop, window memory release | **Untested**: needs real Windows |
+| 1.6: RAM details and top apps, 4-connection transfers (upload and download, files with matching contents, an empty file included), pause/resume from either side, stop from either side with "k of n saved" and the half file removed, cancel an offered file, only the same phone can join a transfer, a 1.5 phone app is told to update: 57 server tests in total | Passed |
+| 1.6: phone code vs. real server code: 4-connection upload and download, pause/resume and stop from each side, a 300 MB download the PC pauses, the phone resumes and then stops, then a full run | Passed |
+| 1.6: speed on this cloud machine (both ends on one computer, no Wi-Fi, phone code running on desktop Java): 1 connection about 0.7–1.0 GB/s, 4 connections about 1.6–2.1 GB/s; download about 1.2 GB/s | Passed. Shows the software is no longer the limit. It says **nothing** about your Wi-Fi |
+| 1.6: real speed over Wi-Fi from a phone | **Untested**: needs P3–P5 |
+| 1.6: phone previews (RAM card and details, Files with pause/stop and Wi-Fi line, portrait Home, tiles, stats and Files) and Windows window (Clipboard sync card, Files with controls) rendered | Looked right; **not run** on a real phone or Windows |
+| 1.6: Windows RAM details (memory type/speed via WMI, top apps), link speed detection, tray clipboard item, brightness worker | **Untested**: needs real Windows |
+| 1.6: slider smoothness and rotate button on a real touch screen | **Untested**: needs P9–P11 |
 | USB cable on real hardware (adb reverse) | **Untested** with a real phone; the phone side of it is the localhost path tested above |
 | Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
-| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
+| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |
 | On real Windows (SendInput, mic mute via Windows audio API, browser opening, DPAPI, tray, new dark UI, QR display) | **Untested** |
 | New phone visuals (clock styles, sky, animations) on a screen | **Untested**: compiled only, no emulator or screenshot tool here |
