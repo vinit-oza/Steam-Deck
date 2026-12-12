@@ -1,4 +1,4 @@
-# DeskDeck (version 1.7)
+# DeskDeck (version 1.8)
 
 Turns an old Android phone into a desk clock with programmable shortcut tiles (2×2 up to 3×4 per
 page, up to 8 swipeable pages). Tiles can run
@@ -118,10 +118,11 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
   this tile*. **Done** to leave Edit mode.
 * Phone tile types: *Phone app* (any app with a launcher icon), *Phone link* (https, mailto:, tel:,
   geo:, or an app's own link; file/content/intent/javascript links are refused).
-* In **Edit** mode, tap the **clock** for clock options: *Digital*, *Analog* or *Stacked* style, the time-of-day
-  **sky** behind it (sun moving across the day, sunset colours, moon and twinkling stars at night),
-  and **Motion effects** (drifting glow, rolling digits, tile wiggle in Edit mode). Turn motion off on
-  the oldest phones or to save battery on an always-on desk clock.
+* In **Edit** mode, tap the **clock** (or its yellow **Clock style** button) to open the clock editor:
+  style, font, colour, how the numbers change, seconds, the time-of-day **sky** behind it (sun moving
+  across the day, sunset colours, moon and twinkling stars at night) and **Motion effects** (moving sky,
+  number changes, tile wiggle in Edit mode). Turn motion off on the oldest phones or to save battery on an
+  always-on desk clock. Outside Edit mode, tapping the clock does nothing.
 * PC tile types: *PC website* (type e.g. `www.youtube.com`; it opens in the PC's default browser;
   http/https only), *PC mic mute* (mutes/unmutes the PC's default microphone for every app and
   reports the state Windows reads back), *PC shortcut* (tick Ctrl/Alt/Shift/Win and type the main key: letters, digits,
@@ -133,6 +134,29 @@ can only be chosen on the phone. Grid size and pages are set on the phone.
 * If the active window runs as administrator, Windows blocks input from the companion (it never
   elevates). The phone shows "blocked" when the companion can detect that.
 * Ctrl+Alt+Delete and Win+L are refused: Windows reserves them.
+
+### New in 1.8
+**New clock and clock editor.** In **Edit** mode the clock shows a yellow **Clock style** button. It opens a
+full-screen editor with a live preview of your clock (sky included) next to the choices, and small live
+samples of every style. Changes show at once and are kept on the phone.
+* **Styles:** *Classic* (light, large digits; was "Digital"), *Bold* (heavy two-colour digits, date in
+  capitals, a thin bar that fills over each minute), *Flip* (split-flap cards; the top flap falls and the
+  new half lands), *LED* (seven-segment digits with faint unlit segments, soft glow and a blinking colon),
+  *Analog* (open dial, numerals in your font) and *Stacked* (hours over minutes, day and date beside).
+* **Fonts:** Clean (the phone's own), Tall (Bebas Neue), Rounded (Varela Round), Mono (Space Mono), Serif
+  (DM Serif Display) and Tech (Audiowide). They're bundled in the app (the APK grew by about 0.3 MB) under the SIL
+  Open Font License, so they look the same on every phone; licences are in `android/third_party/fonts/` and
+  inside the APK. LED draws its own segments, so there the font is used for the date.
+* **Colour:** white, yellow or green. The second colour (minutes on Bold and Stacked, the second hand) is
+  yellow on a white clock and white otherwise.
+* **When the numbers change:** *Fade* (new default: the old digit dissolves while the new one settles in,
+  about 0.8 s), *Slide* (a short roll up, shorter than 1.7's) or *None*. Only the digits that change move.
+  Flip always flips; Analog and LED don't use this.
+* **Show seconds:** small digits beside the minutes, a small third card on Flip, a second hand on Analog.
+  With seconds on, the clock updates every second; otherwise once a minute.
+* The clock still shifts by a few pixels each minute so it doesn't burn into older screens.
+* Your 1.7 choice carries over: "Digital" becomes Classic, Analog and Stacked stay.
+* Phone only: the Windows companion is unchanged in 1.8 and stays at 1.7.0.
 
 ### New in 1.7
 **Wi-Fi speed test.** Files → **Test speed** measures the network alone for about 20 seconds: phone → PC
@@ -167,7 +191,7 @@ title bar. It's drawn by `windows/tools/make_icon.py`, with simpler artwork for 
 clock with no grey card, so the time and the weather animation sit together on the page background.
 
 **Change the clock only in Edit mode.** Tapping the clock does nothing now. Tap **Edit** in the top bar:
-the clock gets a dashed outline and a **Clock style** label; tap it to choose Digital, Analog or Stacked,
+the clock gets a dashed outline and a **Clock style** label; tap it to choose the style (1.8 adds more),
 the sky and motion. Tap **Done** and the clock is locked again.
 
 ### New in 1.6

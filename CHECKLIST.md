@@ -1,4 +1,4 @@
-# DeskDeck 1.7: test it yourself
+# DeskDeck 1.8: test it yourself
 
 Tick each line on your own phone and PC. Write down the phone model + Android version and the
 Windows version you used.
@@ -45,7 +45,7 @@ Windows version you used.
 - [ ] E2. Pair again (B2–B3). Then phone → pill → **Forget this PC**: message *Forgotten on both the phone and the PC*; the phone disappears from the PC's list; the pill says `PC: not paired`.
 
 ## G. Look and feel
-- [ ] G1. Tap **Edit**, then the clock → try Digital, Analog and Stacked. The choice is kept after restarting the app.
+- [ ] G1. Tap **Edit**, then the clock → try the styles (see R). The choice is kept after restarting the app.
 - [ ] G2. Sky: by day a glowing sun with turning rays and drifting clouds; around 5–7 am / 5–8 pm a low orange sun; at night a moon with twinkling stars. (Change the phone's time to check quickly, then set it back.)
 - [ ] G3. Tiles: press bounces, the icon pops, a light sweeps across, and a green/red ring fades after the result. In Edit mode the tiles wiggle gently.
 - [ ] G4. Turn *Motion effects* off: the screen becomes still (sky stays as a picture, no wiggle) and taps still work.
@@ -119,6 +119,19 @@ Windows version you used.
 - [ ] O10. Connect over the USB cable instead of Wi-Fi: Files says it needs Wi-Fi; nothing is sent.
 - [ ] O11. Close the DeskDeck window (X) and check Task Manager: the "msedgewebview2" processes under DeskDeck go away and memory drops; reopening from the tray works.
 
+## R. New clock styles, fonts and editor (1.8)
+Install the 1.8 phone build (the PC can stay on 1.7).
+- [ ] R1. Without Edit mode, tap the clock: nothing happens and there is no "Clock style" button.
+- [ ] R2. Tap **Edit**: a yellow **Clock style** button appears on the clock. Tap it: the clock editor opens full screen with a live preview and samples of all six styles.
+- [ ] R3. Try each style: Classic, Bold, Flip, LED, Analog, Stacked. The preview and the samples show the current time; the home clock matches after **Done**.
+- [ ] R4. Try each font. Digits stay sharp and don't jump sideways when a minute changes. (Serif and Tech have digits of different widths, so they get even spacing instead.)
+- [ ] R5. Try white, yellow and green. Bold shows two colours; LED's unlit segments are faint, not missing.
+- [ ] R6. Leave it on Classic with **Fade** and watch a minute change: only the changed digits fade, calmly. Try **Slide** and **None**. Then Flip: the top flap falls and the new bottom lands, about 0.8 s.
+- [ ] R7. Turn on **Show seconds** on each style. Turn off **Motion effects**: numbers change without animation, the LED colon stops blinking and the analog second hand ticks instead of sweeping.
+- [ ] R8. Turn the phone upright (rotate button) and open the editor again: preview on top, choices below, everything reachable by scrolling.
+- [ ] R9. Restart the app: style, font, colour, number change and seconds are kept. A phone that had "Digital" in 1.7 now shows Classic.
+- [ ] R10. Leave it on Flip or LED with seconds on for an hour: the phone doesn't get hot or laggy. (Tell me if it does; seconds redraw every second.)
+
 ## Q. Speed test, logo, live tiles, clock (1.7)
 Install **both** 1.7 builds first.
 - [ ] Q1. Phone → Files → **Test speed**. It runs about 20 s and shows Phone → PC and PC → phone in MB/s, and which connection count it will use. Please send me a screenshot of that card (it also shows your Wi-Fi line).
@@ -154,7 +167,7 @@ Install **both** 1.6 builds first.
 
 | Check | Result |
 |---|---|
-| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.6 MB) and Android lint has no errors (warnings only) | Passed (1.7) |
+| Android release APK builds (minSdk 26, targetSdk 37, R8 minified, 2.9 MB with the clock fonts) and Android lint has no errors (warnings only) | Passed (1.8) |
 | Windows companion builds as a self-contained win-x64 exe | Passed (built on Linux; **not run on Windows**) |
 | 39 server tests (xUnit), including website address rules and the new action types,: pairing, wrong/expired code, auth, replay/tamper, duplicate tap ids, revoke, forget, hotkey parsing | Passed |
 | Phone connection code vs. the real Windows server code (TestHost records actions instead of pressing keys): wrong code, pair, connect, hotkey/media/launch, PC drops link, PC website, mic toggle, offline taps not sent, reconnect with no replay, pause/resume, revoke, re-pair, forget | Passed |
@@ -185,7 +198,10 @@ Install **both** 1.6 builds first.
 | 1.7: real Wi-Fi speed test, Windows mic state reading (Core Audio), tray icon at 125–150% scaling | **Untested**: needs Q1–Q4 |
 | USB cable on real hardware (adb reverse) | **Untested** with a real phone; the phone side of it is the localhost path tested above |
 | Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
-| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button, 1.7 clock changes only in Edit mode) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
+| 1.8: clock settings read back old and unknown saved names safely; LED hours (blank leading digit in 12-hour mode) and seven-segment patterns: model tests | Passed |
+| 1.8: all six styles, the fonts, colours, seconds, Edit mode button, and the clock editor in landscape and portrait, rendered on a desktop with the real app code (Paparazzi) | Looked right; **not run** on a real phone |
+| 1.8: Flip, Fade and Slide number changes, rendered frame by frame on a desktop | Looked right (frames in `preview-1.8/`); smoothness on a real (old) phone **untested**: needs R6–R7, R10 |
+| Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button, 1.7 clock changes only in Edit mode, 1.8 clock editor: style, font, colour, number change, seconds, sky, saved after restart) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |
 | On real Windows (SendInput, mic mute via Windows audio API, browser opening, DPAPI, tray, new dark UI, QR display) | **Untested** |
 | New phone visuals (clock styles, sky, animations) on a screen | **Untested**: compiled only, no emulator or screenshot tool here |

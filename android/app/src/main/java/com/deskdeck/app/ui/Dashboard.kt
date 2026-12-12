@@ -290,7 +290,7 @@ fun DeskDeckRoot(
         }
         null -> Unit
     }
-    if (showClockOptions) ClockOptionsDialog(settings, onChange = { n -> display.update { n } }, onClose = { showClockOptions = false })
+    if (showClockOptions) ClockEditor(settings, onChange = { n -> display.update { n } }, onClose = { showClockOptions = false })
     if (showPc) PcPanel(connection, status, requestLocalNetwork, onClose = { showPc = false })
     if (showClipboard) {
         val fromPc by (clipboard?.fromPc ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsState()

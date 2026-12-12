@@ -168,6 +168,28 @@ class ModelTest {
         assertEquals(1, com.deskdeck.app.net.FileTransfer.lanesFor(50_000_000, 1))
     }
 
+    @Test fun clockOptionsReadSavedNamesAndLedDigits() {
+        // Saved names from older versions keep working; unknown names fall back instead of crashing.
+        assertEquals(com.deskdeck.app.model.ClockStyle.DIGITAL, com.deskdeck.app.model.ClockText.parse("DIGITAL", com.deskdeck.app.model.ClockStyle.BOLD))
+        assertEquals(com.deskdeck.app.model.ClockStyle.STACKED, com.deskdeck.app.model.ClockText.parse("STACKED", com.deskdeck.app.model.ClockStyle.DIGITAL))
+        assertEquals(com.deskdeck.app.model.ClockFont.DEFAULT, com.deskdeck.app.model.ClockText.parse("COMIC", com.deskdeck.app.model.ClockFont.DEFAULT))
+        assertEquals(com.deskdeck.app.model.DigitMotion.FADE, com.deskdeck.app.model.ClockText.parse(null, com.deskdeck.app.model.DigitMotion.FADE))
+        assertEquals("Classic", com.deskdeck.app.model.ClockStyle.DIGITAL.label)
+        // The second colour is yellow on a white clock, white otherwise.
+        assertEquals(com.deskdeck.app.model.ClockColor.YELLOW, com.deskdeck.app.model.ClockColor.WHITE.accent)
+        assertEquals(com.deskdeck.app.model.ClockColor.WHITE, com.deskdeck.app.model.ClockColor.GREEN.accent)
+        // LED hours: blank leading digit in 12-hour mode, zero-padded in 24-hour mode.
+        val h = com.deskdeck.app.model.ClockText::hours
+        assertEquals(listOf("12", " 1", " 9", "12", " 1", "11"), listOf(0, 1, 9, 12, 13, 23).map { h(it, false) })
+        assertEquals(listOf("00", "01", "09", "12", "13", "23"), listOf(0, 1, 9, 12, 13, 23).map { h(it, true) })
+        // Seven segments: 8 lights all, 1 lights b and c, a blank lights none.
+        val seg = com.deskdeck.app.model.ClockText::segments
+        assertEquals(0b1111111, seg('8'))
+        assertEquals(0b0000110, seg('1'))
+        assertEquals(0, seg(' '))
+        assertEquals(listOf(6, 2, 5, 5, 4, 5, 6, 3, 7, 6), "0123456789".map { Integer.bitCount(seg(it)) })
+    }
+
     @Test fun tilesShowWhatThePcReports() {
         val live = com.deskdeck.app.net.PcLive(
             com.deskdeck.app.net.NowPlaying("Taare", "Artist", "Chrome", true, 10.0, 200.0, true, false, true, null, 0),

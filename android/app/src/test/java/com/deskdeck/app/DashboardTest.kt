@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -122,11 +123,26 @@ class DashboardTest {
         compose.onNodeWithTag("edit-toggle").performClick()
         compose.onNodeWithTag("clock-edit").assertIsDisplayed()
         compose.onNodeWithTag("clock-area").performClick()
+        compose.onNodeWithTag("clock-options").assertIsDisplayed()
+        compose.onNodeWithTag("clock-preview").assertIsDisplayed()
         compose.onNodeWithTag("style-ANALOG").performClick()
-        compose.onNodeWithTag("style-STACKED").performClick()
-        compose.onNodeWithTag("toggle-sky").performClick()
-        assertEquals(com.deskdeck.app.data.ClockStyle.STACKED, app.display.settings.value.clockStyle)
-        assertEquals(false, app.display.settings.value.showSky)
+        compose.onNodeWithTag("style-FLIP").performClick()
+        compose.onNodeWithTag("font-ROUNDED").performScrollTo().performClick()
+        compose.onNodeWithTag("color-GREEN").performScrollTo().performClick()
+        compose.onNodeWithTag("digits-SLIDE").performScrollTo().performClick()
+        compose.onNodeWithTag("toggle-seconds").performScrollTo().performClick()
+        compose.onNodeWithTag("toggle-sky").performScrollTo().performClick()
+        val s = app.display.settings.value
+        assertEquals(com.deskdeck.app.data.ClockStyle.FLIP, s.clockStyle)
+        assertEquals(com.deskdeck.app.model.ClockFont.ROUNDED, s.clockFont)
+        assertEquals(com.deskdeck.app.model.ClockColor.GREEN, s.clockColor)
+        assertEquals(com.deskdeck.app.model.DigitMotion.SLIDE, s.digitMotion)
+        assertEquals(true, s.showSeconds)
+        assertEquals(false, s.showSky)
+        compose.onNodeWithTag("clock-done").performClick()
+        compose.onNodeWithTag("clock-options").assertDoesNotExist()
+        // Survives a restart: a fresh repository reads the same saved values.
+        assertEquals(s, com.deskdeck.app.data.DisplaySettingsRepository(app).settings.value)
         app.display.update { com.deskdeck.app.data.DisplaySettings() }
     }
 
