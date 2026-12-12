@@ -111,7 +111,9 @@ fun ClockArea(settings: DisplaySettings, editMode: Boolean, onOptions: () -> Uni
             )
             .testTag(tag),
     ) {
-        if (settings.showSky) SkyScene(clock.now, settings.motion, Modifier.matchParentSize())
+        // The sky only needs the minute; reusing one value per minute lets it skip the per-second updates.
+        val skyNow = remember(clock.now.hour, clock.now.minute) { clock.now }
+        if (settings.showSky) SkyScene(skyNow, settings.motion, Modifier.matchParentSize())
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (settings.showSky) Spacer(Modifier.weight(0.3f))
             // Tiny shift each minute so a still clock doesn't burn into older OLED screens.

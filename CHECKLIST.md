@@ -131,6 +131,7 @@ Install the 1.8 phone build (the PC can stay on 1.7).
 - [ ] R8. Turn the phone upright (rotate button) and open the editor again: preview on top, choices below, everything reachable by scrolling.
 - [ ] R9. Restart the app: style, font, colour, number change and seconds are kept. A phone that had "Digital" in 1.7 now shows Classic.
 - [ ] R10. Leave it on Flip or LED with seconds on for an hour: the phone doesn't get hot or laggy. (Tell me if it does; seconds redraw every second.)
+- [ ] R11. Memory: Settings → Apps → DeskDeck → Memory (or Developer options → Memory), note the average. Leave the Home page on for a few hours with the sky on: the number stays about the same instead of creeping up. Please send me the figure.
 
 ## Q. Speed test, logo, live tiles, clock (1.7)
 Install **both** 1.7 builds first.
@@ -200,6 +201,7 @@ Install **both** 1.6 builds first.
 | Bluetooth (phone RFCOMM and the PC listener) | **Untested**: needs real Bluetooth hardware |
 | 1.8: clock settings read back old and unknown saved names safely; LED hours (blank leading digit in 12-hour mode) and seven-segment patterns: model tests | Passed |
 | 1.8: all six styles, the fonts, colours, seconds, Edit mode button, and the clock editor in landscape and portrait, rendered on a desktop with the real app code (Paparazzi) | Looked right; **not run** on a real phone |
+| 1.8: memory: per-frame drawing (sky, background glow, analog second hand, LED) reuses shapes and gradients built once per size; checked by reading the code and by re-rendering every sky phase and face after the change | Looked the same as before the change; actual RAM on a phone **not measured** (no phone here): needs R11 |
 | 1.8: Flip, Fade and Slide number changes, rendered frame by frame on a desktop | Looked right (frames in `preview-1.8/`); smoothness on a real (old) phone **untested**: needs R6–R7, R10 |
 | Android UI tests in Robolectric for API 26 and 37 (clock, 24-hour switch, tiles, phone app opens, missing app error, offline PC tile, edit + persistence, reorder/clear, grid size and pages, empty tile opens editor, 1.6 rotate button, 1.7 clock changes only in Edit mode, 1.8 clock editor: style, font, colour, number change, seconds, sky, saved after restart) | **Not run**: tests are written (`android/app/src/test/.../DashboardTest.kt`), but Maven Central kept refusing a 165 MB Robolectric download here (HTTP 429). Run `./gradlew :app:testDebugUnitTest` on your machine |
 | On a real phone or emulator (any Android version) | **Untested**: no emulator acceleration in this environment |

@@ -156,7 +156,13 @@ samples of every style. Changes show at once and are kept on the phone.
   With seconds on, the clock updates every second; otherwise once a minute.
 * The clock still shifts by a few pixels each minute so it doesn't burn into older screens.
 * Your 1.7 choice carries over: "Digital" becomes Classic, Analog and Stacked stay.
-* Phone only: the Windows companion is unchanged in 1.8 and stays at 1.7.0.
+* **Memory:** the clock faces build their shapes, gradients and date formats once and reuse them. The
+  always-on parts (sky, background glow, analog second hand, LED colon) now only move what's already built,
+  so they create no new objects per frame; before 1.8 the sky and background made new gradients on every
+  frame. The Bold minute bar and LED redraw once a second, not every frame. Only your chosen font is loaded;
+  opening the clock editor loads the other five as well (about 0.5 MB, the size of the font files).
+* Phone only: the Windows companion is unchanged in 1.8 and stays at 1.7.0, so its memory use is the same as
+  1.7 (the window's WebView2 processes still close when you close the window; the tray stays small).
 
 ### New in 1.7
 **Wi-Fi speed test.** Files → **Test speed** measures the network alone for about 20 seconds: phone → PC

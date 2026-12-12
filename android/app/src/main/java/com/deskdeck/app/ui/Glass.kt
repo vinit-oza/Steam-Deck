@@ -24,6 +24,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -112,16 +114,17 @@ fun GlassBackground(quality: GlassQuality, motion: Boolean = false) {
         rememberInfiniteTransition(label = "bg").animateFloat(0f, 1f, infiniteRepeatable(tween(40_000, easing = LinearEasing), RepeatMode.Restart), label = "d")
     } else remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Palette.bgTop, Palette.bgBottom)))) {
-        Canvas(Modifier.fillMaxSize().then(if (quality == GlassQuality.High) Modifier.blur(48.dp) else Modifier)) {
-            val a = drift.value * 2f * PI.toFloat()
-            val glows = listOf(
-                Triple(Offset(size.width * (0.15f + 0.12f * sin(a)), size.height * (0.15f + 0.08f * cos(a))), Palette.yellow, 0.5f),
-                Triple(Offset(size.width * (0.9f - 0.12f * cos(a)), size.height * (0.45f + 0.10f * sin(a))), Palette.green, 0.45f),
-            )
-            for ((c, col, r) in glows) {
-                val radius = size.minDimension * r
-                drawCircle(Brush.radialGradient(listOf(col.copy(alpha = 0.07f), Color.Transparent), center = c, radius = radius), radius, c)
+        // The two glow gradients are built once per screen size; each frame only moves them (no new objects per frame).
+        Spacer(Modifier.fillMaxSize().then(if (quality == GlassQuality.High) Modifier.blur(48.dp) else Modifier).drawWithCache {
+            val ry = size.minDimension * 0.5f
+            val rg = size.minDimension * 0.45f
+            val yellow = Brush.radialGradient(listOf(Palette.yellow.copy(alpha = 0.07f), Color.Transparent), center = Offset.Zero, radius = ry)
+            val green = Brush.radialGradient(listOf(Palette.green.copy(alpha = 0.07f), Color.Transparent), center = Offset.Zero, radius = rg)
+            onDrawBehind {
+                val a = drift.value * 2f * PI.toFloat()
+                translate(size.width * (0.15f + 0.12f * sin(a)), size.height * (0.15f + 0.08f * cos(a))) { drawCircle(yellow, ry, Offset.Zero) }
+                translate(size.width * (0.9f - 0.12f * cos(a)), size.height * (0.45f + 0.10f * sin(a))) { drawCircle(green, rg, Offset.Zero) }
             }
-        }
+        })
     }
 }

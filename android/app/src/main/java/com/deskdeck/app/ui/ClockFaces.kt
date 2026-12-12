@@ -34,6 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -182,10 +185,17 @@ private fun locale(): Locale = LocalConfiguration.current.locales.get(0)
 
 private fun Modifier.tagIf(on: Boolean, tag: String) = if (on) testTag(tag) else this
 
-private fun fmt(c: ClockState, pattern: String, locale: Locale) = c.now.format(DateTimeFormatter.ofPattern(pattern, locale))
+private val bestPatterns = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+/** Formatters are built once per pattern and language instead of on every tick. */
+private val formatters = java.util.concurrent.ConcurrentHashMap<String, DateTimeFormatter>()
+private fun formatter(pattern: String, locale: Locale): DateTimeFormatter =
+    formatters.getOrPut(pattern + "|" + locale.toLanguageTag()) { DateTimeFormatter.ofPattern(pattern, locale) }
+private fun fmt(c: ClockState, pattern: String, locale: Locale) = c.now.format(formatter(pattern, locale))
 private fun amPm(c: ClockState, locale: Locale) = if (c.is24) null else fmt(c, "a", locale)
 private fun dateText(c: ClockState, locale: Locale, font: ClockFont, skeleton: String = "EEEEdMMMM"): String {
-    val d = fmt(c, DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+    val pattern = bestPatterns.getOrPut(skeleton + "|" + locale.toLanguageTag()) { DateFormat.getBestDateTimePattern(locale, skeleton) }
+    val d = fmt(c, pattern, locale)
     return if (font == ClockFont.CONDENSED) d.uppercase(locale) else d
 }
 
@@ -335,19 +345,18 @@ private fun BoldFace(c: ClockState, s: FaceSpec, modifier: Modifier) {
             }
             if (!s.mini) {
                 val barW = with(density) { (t.width * s.font.digitWidth * r).toDp() }
-                MinuteBar(s.accent, s.animate, Modifier.padding(top = with(density) { (size * 0.06f).toDp() }).width(barW).height(4.dp))
+                MinuteBar(s.accent, Modifier.padding(top = with(density) { (size * 0.06f).toDp() }).width(barW).height(4.dp))
             }
         }
     }
 }
 
+/** Fills over each minute. One step a second is smooth enough for a bar this slow, and far cheaper than every frame. */
 @Composable
-private fun MinuteBar(color: Color, smooth: Boolean, modifier: Modifier) {
-    val millis = rememberMillis(smooth)
+private fun MinuteBar(color: Color, modifier: Modifier) {
+    val millis = rememberMillis(smooth = false)
     Canvas(modifier) {
-        val now = java.time.LocalTime.now()
-        val ms = millis.longValue % 1000
-        val f = ((now.second * 1000 + ms) / 60_000f).coerceIn(0f, 1f)
+        val f = (millis.longValue % 60_000) / 60_000f
         val h = size.height
         drawLine(Color.White.copy(alpha = 0.12f), Offset(h / 2, h / 2), Offset(size.width - h / 2, h / 2), h, StrokeCap.Round)
         drawLine(color, Offset(h / 2, h / 2), Offset(h / 2 + (size.width - h) * f, h / 2), h, StrokeCap.Round)
@@ -502,32 +511,44 @@ private fun LedFace(c: ClockState, s: FaceSpec, modifier: Modifier) {
         val dhDp = with(density) { dh.toDp() }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.Top) {
-                Canvas(Modifier.width(dhDp * units).height(dhDp).tagIf(s.tagged, "clock-time")) {
+                // The segment shapes are built once per size and reused; the digits are read while drawing, so a new
+                // second or minute only redraws, without allocating anything.
+                val digits = rememberUpdatedState(hh + mm + (ss ?: ""))
+                val colonAlpha = rememberUpdatedState { colon }
+                val hasSeconds = ss != null
+                Spacer(Modifier.width(dhDp * units).height(dhDp).tagIf(s.tagged, "clock-time").drawWithCache {
                     val h = size.height
-                    drawContext.canvas.save()
-                    drawContext.canvas.translate(LED_SLANT * h, 0f)
-                    drawContext.canvas.skew(-LED_SLANT, 0f)
-                    var x = 0f
-                    sevenSegment(hh[0], x, 0f, h, ink); x += h * (LED_W + LED_SPACE)
-                    sevenSegment(hh[1], x, 0f, h, ink); x += h * LED_W
-                    val cx = x + h * LED_COLON / 2
-                    val t = h * LED_T
-                    for (cy in floatArrayOf(h * 0.32f, h * 0.68f)) {
-                        drawCircle(ink.copy(alpha = 0.07f), t * 0.55f, Offset(cx, cy))
-                        drawCircle(ink.copy(alpha = 0.22f * colon), t * 0.95f, Offset(cx, cy))
-                        drawCircle(ink.copy(alpha = colon), t * 0.55f, Offset(cx, cy))
+                    val big = SegmentShapes(h)
+                    val small = SegmentShapes(h * secK)
+                    onDrawBehind {
+                        val d = digits.value
+                        val a = colonAlpha.value()
+                        drawContext.canvas.save()
+                        drawContext.canvas.translate(LED_SLANT * h, 0f)
+                        drawContext.canvas.skew(-LED_SLANT, 0f)
+                        var x = 0f
+                        sevenSegment(d[0], x, 0f, big, ink); x += h * (LED_W + LED_SPACE)
+                        sevenSegment(d[1], x, 0f, big, ink); x += h * LED_W
+                        val cx = x + h * LED_COLON / 2
+                        val t = h * LED_T
+                        for (k in 0..1) {
+                            val cy = h * (if (k == 0) 0.32f else 0.68f)
+                            drawCircle(ink.copy(alpha = 0.07f), t * 0.55f, Offset(cx, cy))
+                            drawCircle(ink.copy(alpha = 0.22f * a), t * 0.95f, Offset(cx, cy))
+                            drawCircle(ink.copy(alpha = a), t * 0.55f, Offset(cx, cy))
+                        }
+                        x += h * LED_COLON
+                        sevenSegment(d[2], x, 0f, big, ink); x += h * (LED_W + LED_SPACE)
+                        sevenSegment(d[3], x, 0f, big, ink); x += h * LED_W
+                        if (hasSeconds && d.length >= 6) {
+                            val sh = h * secK
+                            x += h * LED_GAP
+                            sevenSegment(d[4], x, h - sh, small, ink); x += sh * (LED_W + LED_SPACE)
+                            sevenSegment(d[5], x, h - sh, small, ink)
+                        }
+                        drawContext.canvas.restore()
                     }
-                    x += h * LED_COLON
-                    sevenSegment(mm[0], x, 0f, h, ink); x += h * (LED_W + LED_SPACE)
-                    sevenSegment(mm[1], x, 0f, h, ink); x += h * LED_W
-                    if (ss != null) {
-                        val sh = h * secK
-                        x += h * LED_GAP
-                        sevenSegment(ss[0], x, h - sh, sh, ink); x += sh * (LED_W + LED_SPACE)
-                        sevenSegment(ss[1], x, h - sh, sh, ink)
-                    }
-                    drawContext.canvas.restore()
-                }
+                })
                 if (ap != null) Text(
                     ap, style = clockLabelStyle(s.font, ink.copy(alpha = 0.75f), with(density) { (dh * 0.16f).toSp() }, FontWeight.Bold),
                     maxLines = 1, modifier = Modifier.padding(start = dhDp * 0.06f).tagIf(s.tagged, "clock-ampm"),
@@ -549,26 +570,38 @@ private const val LED_COLON = 0.34f
 private const val LED_GAP = 0.26f
 private const val LED_SLANT = 0.1f
 
-private fun DrawScope.sevenSegment(ch: Char, x: Float, y: Float, h: Float, on: Color) {
-    val w = h * LED_W
-    val t = h * LED_T
-    val g = h * 0.014f
-    val l = x + t / 2
-    val r = x + w - t / 2
-    val top = y + t / 2
-    val mid = y + h / 2
-    val bot = y + h - t / 2
+/** The seven segment outlines of one digit of height [h], at the origin, plus the glow stroke. Built once per size. */
+private class SegmentShapes(h: Float) {
+    val paths: Array<Path>
+    val glow = Stroke(h * LED_T * 0.9f, join = StrokeJoin.Round)
+
+    init {
+        val w = h * LED_W
+        val t = h * LED_T
+        val g = h * 0.014f
+        val l = t / 2
+        val r = w - t / 2
+        val top = t / 2
+        val mid = h / 2
+        val bot = h - t / 2
+        paths = arrayOf(
+            hSeg(l + g, r - g, top, t), vSeg(r, top + g, mid - g, t), vSeg(r, mid + g, bot - g, t), hSeg(l + g, r - g, bot, t),
+            vSeg(l, mid + g, bot - g, t), vSeg(l, top + g, mid - g, t), hSeg(l + g, r - g, mid, t),
+        )
+    }
+}
+
+private fun DrawScope.sevenSegment(ch: Char, x: Float, y: Float, shapes: SegmentShapes, on: Color) {
     val bits = ClockText.segments(ch)
-    val segs = arrayOf(
-        hSeg(l + g, r - g, top, t), vSeg(r, top + g, mid - g, t), vSeg(r, mid + g, bot - g, t), hSeg(l + g, r - g, bot, t),
-        vSeg(l, mid + g, bot - g, t), vSeg(l, top + g, mid - g, t), hSeg(l + g, r - g, mid, t),
-    )
-    segs.forEachIndexed { i, path ->
-        if ((bits shr i) and 1 == 1) {
-            drawPath(path, on.copy(alpha = 0.2f), style = Stroke(t * 0.9f, join = StrokeJoin.Round))
-            drawPath(path, on)
-        } else {
-            drawPath(path, on.copy(alpha = 0.07f))
+    translate(x, y) {
+        for (i in 0 until 7) {
+            val path = shapes.paths[i]
+            if ((bits shr i) and 1 == 1) {
+                drawPath(path, on.copy(alpha = 0.2f), style = shapes.glow)
+                drawPath(path, on)
+            } else {
+                drawPath(path, on.copy(alpha = 0.07f))
+            }
         }
     }
 }
@@ -589,6 +622,8 @@ private fun vSeg(xc: Float, y0: Float, y1: Float, t: Float) = Path().apply {
 private fun AnalogFace(c: ClockState, s: FaceSpec, modifier: Modifier) {
     val locale = locale()
     val millis = if (s.seconds) rememberMillis(s.animate) else null
+    // Read the zone offset when the clock ticks (and on zone changes), not on every frame.
+    val zoneOffset = remember(c.now) { java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong() }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
@@ -620,13 +655,15 @@ private fun AnalogFace(c: ClockState, s: FaceSpec, modifier: Modifier) {
                     val p = Offset(ctr.x + (r * 0.78f * kotlin.math.cos(a)).toFloat(), ctr.y + (r * 0.78f * kotlin.math.sin(a)).toFloat())
                     drawText(t, topLeft = Offset(p.x - t.size.width / 2f, p.y - t.size.height / 2f))
                 }
-                val now = millis?.let { java.time.Instant.ofEpochMilli(it.longValue).atZone(java.time.ZoneId.systemDefault()).toLocalTime() } ?: c.now.toLocalTime()
-                val sec = now.second + now.nano / 1e9f
-                val min = now.minute + (if (millis != null) sec else 0f) / 60f
-                val hr = (now.hour % 12) + min / 60f
+                // Plain arithmetic on milliseconds: nothing is allocated, even when the second hand redraws every frame.
+                val ms = if (millis != null) Math.floorMod(millis.longValue + zoneOffset, 86_400_000L)
+                else (c.now.hour * 3_600_000L + c.now.minute * 60_000L)
+                val sec = (ms % 60_000) / 1000f
+                val min = (ms / 60_000 % 60) + (if (millis != null) sec else 0f) / 60f
+                val hr = (ms / 3_600_000 % 12) + min / 60f
                 rotate(hr * 30f, ctr) { drawLine(ink, Offset(ctr.x, ctr.y + r * 0.08f), Offset(ctr.x, ctr.y - r * 0.5f), r * 0.06f, StrokeCap.Round) }
                 rotate(min * 6f, ctr) { drawLine(ink, Offset(ctr.x, ctr.y + r * 0.1f), Offset(ctr.x, ctr.y - r * 0.78f), r * 0.038f, StrokeCap.Round) }
-                if (millis != null) rotate((if (s.animate) sec else now.second.toFloat()) * 6f, ctr) {
+                if (millis != null) rotate((if (s.animate) sec else kotlin.math.floor(sec)) * 6f, ctr) {
                     drawLine(accent, Offset(ctr.x, ctr.y + r * 0.18f), Offset(ctr.x, ctr.y - r * 0.86f), r * 0.014f + 1f, StrokeCap.Round)
                 }
                 drawCircle(ink, r * 0.055f, ctr)
